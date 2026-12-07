@@ -944,8 +944,8 @@ pero significa que "entrar en" tiene dos exponentes según si el paso es hacia u
 
 | Marca | Rol |
 |---|---|
-| `" … "` | literal de cadena; escapes `\n \t \r \" \\ \{ \}`; sin `\uXXXX` |
-| `' … '` | literal de carácter — un carácter Unicode |
+| `" … "` | literal de cadena; escapes `\n \t \r \0 \\ \' \" \{ \}`, cualquier otro es un error; sin `\uXXXX` — un carácter se escribe tal cual, o por su código (D-30) |
+| `' … '` | literal de carácter — un carácter Unicode; los mismos escapes que una cadena |
 | `0x` `0b` `0o` `0d` | prefijos de base para códigos de carácter: `0x41` → `'A'` |
 | `#1` / `#0` | literales Bool, en cualquiera de 69 sistemas numéricos |
 | `¶` / `\\` | salto de línea en el flujo de salida (§6.1) |

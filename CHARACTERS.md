@@ -4,9 +4,10 @@ What a character is in Zymbol, how it is written, how it becomes a number or a
 text, and where bytes begin. [`BYTES.md`](BYTES.md) builds on this one: a byte
 is a character whose code fits between `0x00` and `0xFF`.
 
-**Status.** §1–§5 describe the language as it is on 2026-11-25. Every example
-was run in all four engines (zytw, zyvm, zyjs, zyjsvm) and they agree. §6 lists
-what is open, and nothing in it is decided.
+**Status.** §1–§5 describe the language as it is on 2026-12-07. Every example
+was run in all four engines (zytw, zyvm, zyjs, zyjsvm) and they agree. §6 says
+what was decided out of the questions this document raised, and what is still
+open.
 
 ---
 
@@ -40,8 +41,11 @@ whether it is `0xFF` or less.
 ## 2. Writing a character
 
 **Between quotes**, exactly one character: `'A'`, `'こ'`, `'🌕'`. `'ab'` is an
-error before the program runs. A Char takes these escapes: `\n` `\t` `\r` `\'`
-`\\` and `\0` (the character of code 0). Any other `\` is an error.
+error before the program runs. A Char and a String take the same escapes (D-30):
+`\n` `\t` `\r` and `\0` for the invisible characters of codes 10, 9, 13 and 0;
+`\\` `\'` `\"` for the backslash and the quotes; `\{` `\}` for the braces. Any
+other `\` is an error before the program runs. An escape is never a way to
+write a character: anything else is typed as it is, or written by its code.
 
 **By its code, in any of four bases.** The four spellings are one number, so
 they are one character:
@@ -71,9 +75,10 @@ thousand sixty-one. `ち` is `0x3061`, which in decimal is `0d12385`. And
 
 **In a text**, the characters are written as they are, `"こんにちは"`, or a
 text is built by joining them: `"" 0x3053 0x3093 0x306B 0x3061 0x306F` is the
-same text. A String takes these escapes: `\n` `\t` `\r` `\"` `\\` `\{` `\}`.
-`{name}` puts a value inside: `"{c}"` is the text of the character `c` (§6 lists
-where the two sets of escapes disagree).
+same text. A String takes the same escapes as a Char, and only those: a
+backslash meant for another program — grep's `\s`, the shell's `\*` — is
+written `\\`. `{name}` puts a value inside: `"{c}"` is the text of the character
+`c`.
 
 ## 3. A character is a number: the three doors
 
@@ -167,6 +172,23 @@ io::delete("luna.txt")
 | `こんにちは` | 5 | `E3 81 93` `E3 82 93` `E3 81 AB` `E3 81 A1` `E3 81 AF` — 15 |
 | `🌕` | 1 | `F0 9F 8C 95` — 4 |
 
+**Without the file**, `std/text` does the same in memory (D-29): `tx::utf8(s)`
+gives the bytes, in the form `io::read_bytes` gives them, and `tx::from_utf8(b)`
+reads them back.
+
+```zymbol
+<# std/text => tx
+b = tx::utf8("こ🌕")
+>> b$# ¶                                           // → 7
+>> tx::from_utf8(b) ¶                              // → こ🌕
+>> tx::from_utf8("ab" |0x80|) ¶                    // → ##IO(text::from_utf8: not UTF-8 after 2 valid bytes)
+```
+
+Bytes that are not UTF-8 are data from outside, so they are a soft `##IO`, as
+for `io::read`, tested with `$!`. When that happens they are already the Latin-1
+text — each byte is the character of its own code — which is the whole of a
+Latin-1 fallback.
+
 **A character past `0xFF` is no byte.** `io::write_bytes(p, "🌕")` is a
 `##Range` error — `'🌕' is U+1F315, out of range for a byte` — and so is
 `bits::from_le("🌕")`. Bytes are characters from `0x00` to `0xFF`, and the rest
@@ -178,21 +200,57 @@ where `🌕` takes two 16-bit units. A program never sees either: `"ÿ"$#` and
 `"🌕"$#` are both 1, in every engine. When `BYTES.md` § 6 says a write "takes
 the room the old one did", it is that hidden storage it talks about.
 
-## 6. Open — none of this is decided
+## 6. Decided, and open
 
-- **C-1 — the escapes of a Char and of a String disagree.**
-  - The problem:
-    - `'\0'` is the character of code 0, but `"\0"` is the text `"0"` (code 48).
-    - An unknown escape is an error in a Char (`'\q'`), and in a String it is
-      kept without a word: `"\q"` is `"q"`.
-    - Neither takes a code: `\u{41}` is an error in both. VS Code's grammar
-      colours `\u{…}` as an escape all the same.
-  - Options: (a) one set for both, with unknown escapes an error everywhere;
-    (b) leave them as they are, and document the difference; (c) add `\u{…}` to
-    both. Each one changes what some program means, so the corpus decides how
-    far.
-- **C-2 — a text's UTF-8 bytes need a file.** There is no `encode` or `decode`:
-  the only way from `"🌕"` to `F0 9F 8C 95` in memory is to write the text to a
-  file and read its bytes back.
-  - Options: (a) two functions, for example `tx::utf8(s)` → bytes and
-    `tx::from_utf8(b)` → text; (b) leave it to the file round trip.
+- **C-2 — a text's UTF-8 bytes needed a file.** *Decided by the author on
+  2026-12-07 and built the same day* (D-29): `tx::utf8(s)` and `tx::from_utf8(b)`
+  in `std/text`, described in §5. A ZyDDT cell holds the four engines to
+  Python's `str.encode` and `bytes.decode` on eight texts and on fourteen byte
+  sequences that are not UTF-8, the count of valid bytes included.
+
+- **C-1 — escapes.** *Decided by the author on 2026-12-07 and built the same
+  day* (D-30). Escapes are not a way to write characters: anything that is not
+  ASCII is typed as it is (`'こ'`, `"Привет"`), or written by its code
+  (`0x3053`, `|n|`), never as `\u{…}` or `\x…`. Making every non-ASCII letter
+  go through a backslash would make a program easy to write in one script and a
+  chore in every other, the Cyrillic `а` and the Latin `a` alike. An escape is
+  only for what cannot stand in the literal as it is, and a Char and a String
+  take the same ones: `\n` `\t` `\r` `\0` `\\` `\'` `\"` `\{` `\}`. Any other
+  is an error before the program runs, in both:
+
+  ```text
+  error: invalid escape sequence: '\s'
+    = help: the escapes are \n \t \r \0 \\ \' \" \{ \} — a backslash is written \\, and any other character as it is
+  ```
+
+  Before, the four engines agreed on a rule with two halves:
+
+  | Written | In a Char `'…'` | In a String `"…"` |
+  |---|---|---|
+  | `\0` | the character of code 0 | **`0`**, code 48 |
+  | `\"` | error | `"` |
+  | `\{` `\}` | error | `{` `}` |
+  | anything else, `\q` `\s` `\*` `\u` | error | **the character, and the backslash dropped without a word** |
+
+  The last row had hidden real mistakes. Every `.zy` in the workspace — the
+  corpus, ZyDDT, the examples and the applications — and every `zymbol` block of
+  its Markdown held eleven unknown escapes inside Strings, in five files, and
+  nine of them were written to keep the backslash for another program, which
+  never got it:
+
+  - `ZyAudit/字审/解析.zy` (4): `"grep -c '^\s*//' "` reached grep as `^s*//`,
+    so a comment with indentation was not counted (one comment counted out of
+    two, reproduced) — `ZyAudit/HALLAZGOS_ES.md` BUG-005.
+  - `zyquality/corpus/i18n/matematicas/db.zy` (4): the shell's `'\''`, which
+    closes a quote, writes one and opens it again, reached the shell as `''`,
+    so `test_database.zy` inserted no row at all, and printed that it had
+    inserted three. `\'` is one of the escapes, so this one the rule does not
+    catch: it was corrected by hand, to `'\\''`.
+  - `ZyDDT/axes/environment.toml`, `shell-arith` (1): `"expr 6 \* 7"` reached
+    the shell as `expr 6 * 7`, an unquoted `*` the shell may expand to file
+    names.
+
+  The other two meant the character alone: `\$` in
+  `zyquality/corpus/modules_scope/escritura_profunda.zy`, now `$`, and `\'` in
+  `ZyFmtCheck/cases/pin/FMT-001_literal_interpolado.zy`, still valid. No source
+  wrote `"\0"`, the one escape whose meaning changed.

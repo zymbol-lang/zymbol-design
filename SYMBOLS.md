@@ -958,8 +958,8 @@ level.
 
 | Mark | Role |
 |---|---|
-| `" … "` | String literal; escapes `\n \t \r \" \\ \{ \}`; no `\uXXXX` |
-| `' … '` | Char literal — one Unicode character |
+| `" … "` | String literal; escapes `\n \t \r \0 \\ \' \" \{ \}`, any other is an error; no `\uXXXX` — a character is typed as it is, or by its code (D-30) |
+| `' … '` | Char literal — one Unicode character; the same escapes as a String |
 | `0x` `0b` `0o` `0d` | base prefixes for character codes: `0x41` → `'A'` |
 | `#1` / `#0` | Bool literals, in any of 69 numeral scripts |
 | `¶` / `\\` | newline in the output stream (§6.1) |

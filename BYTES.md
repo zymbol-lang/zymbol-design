@@ -209,5 +209,6 @@ copies the text: what follows it moves. `zyquality/cost/` holds the linear case
   buffer, or memory a program frees by hand would contradict COL-6 and MEM-8
   (§ 2), and the author keeps both. A buffer is a value.
 
-What is still open about characters — the escapes, and a text's UTF-8 bytes
-without a file — is in [`CHARACTERS.md`](CHARACTERS.md) § 6.
+The two questions about characters this document used to leave open — the
+escapes, and a text's UTF-8 bytes without a file — were decided on 2026-12-07
+(D-30 and D-29): [`CHARACTERS.md`](CHARACTERS.md) § 6.
