@@ -1,10 +1,11 @@
 # Processes — starting another program and talking to it
 
-> **Status: a proposal. Nothing in it is decided.** Every section that ends in a
-> question is the author's to answer (P-1 … P-7), and nothing here is to be
-> implemented before it is. Written 2026-12-07 for DIS-ZYE-005; the plan is to
-> decide in v0.0.12 and build in v0.0.13 (D-04: v0.0.12 takes on, outside its
-> theme, only what is cheap or blocking, and this is neither).
+> **Status: decided on 2026-12-08, to be built in v0.0.13.** The author took
+> option A in all seven decisions (P-1 … P-7) and in P-8, added the same day;
+> § 6 records it. Written 2026-12-07 for DIS-ZYE-005 as a proposal; the plan was
+> to decide in v0.0.12 and build in v0.0.13 (D-04: v0.0.12 takes on, outside its
+> theme, only what is cheap or blocking, and this is neither). Nothing here
+> exists yet: § 4 is still not executable.
 
 ## 1. What is missing
 
@@ -139,6 +140,23 @@ It is also the part that differs by platform (Unix `openpty`, Windows ConPTY).
 | **A — with the program, always** *(recommended)* | what `--timeout` already does for `<\ \>` (G3); nothing outlives the run by accident; `p::stop(name)` ends one earlier, and `p::wait(name, ms)` gives its exit status | a program cannot leave a daemon running behind it, and it should not be able to without saying so |
 | B — left running unless stopped | a launcher could be written | the first program that forgets `stop` leaves processes behind |
 
+### P-8 — What the process writes to its error output
+
+Added 2026-12-08, on reading P-1 … P-7 against stage 4: none of them says what
+becomes of the child's stderr, and `zymbol lsp` writes its log there. Every
+default that asks nothing of the program breaks one of the three uses:
+
+| | Example | For | Against |
+|---|---|---|---|
+| **A — a third stream, read like the first** *(recommended)* | `log = p::read_err("lsp", 0)` | nothing is lost and nothing is mixed; the program reads it when it wants to, or never | one more function |
+| B — inherited | the child writes to the program's own terminal | nothing to build | inside `>>\|` it draws over the screen |
+| C — merged into stdout | `p::read` returns both | one stream | the LSP's framed answers are corrupted by its log |
+| D — discarded | — | nothing to build | a failing child cannot say why |
+
+With A the host reads the error output into a buffer of its own, so a child
+that writes a lot of it never stops on a full pipe whether the program reads it
+or not.
+
 ## 4. What phase 1 would look like
 
 What follows is for reading only. It illustrates A in every decision above and
@@ -169,9 +187,19 @@ The function list of phase 1, as A would have it:
 | `start(name, cmd, args)` | `Unit` | `##IO`: cannot start, or `name` already running |
 | `write(name, bytes)` | `Unit` | `##IO`: not running, or its input is closed |
 | `read(name, ms)` | bytes, `""` if nothing came within `ms` | `##IO`: not running and nothing left to read |
+| `read_err(name, ms)` | the same, from its error output (P-8) | the same |
 | `close_input(name)` | `Unit` | `##IO`: not running |
 | `wait(name, ms)` | its exit status, or `##_` if still running after `ms` | `##IO`: unknown name |
 | `stop(name)` | `Unit`, and the name is free again | `##IO`: unknown name |
+
+**Nothing waits on the child.** § 2 bounds every wait, and that holds for
+writing too: a child that does not read its input fills the pipe, and a
+`p::write` that waited for room would wait forever. The host queues what is
+written and a thread of its own feeds the pipe; another drains stdout and
+stderr into buffers that `read` and `read_err` empty. Those threads are the
+host's, as the terminal's reader is: the program still runs one statement
+after another, and the language has no threads. A queue that grows without
+bound is the cost to measure (§ 5).
 
 ## 5. How it would be held
 
@@ -186,16 +214,19 @@ The function list of phase 1, as A would have it:
 - `zyquality/cost/`: reading n chunks is linear in n (the joined buffer is the
   obvious place for a quadratic).
 
-## 6. What the author is asked
+## 6. What the author decided
 
-The seven decisions above, P-1 to P-7. The recommendation is A in all seven:
+On 2026-12-08 the author took A in all eight decisions:
 
-- a module `std/proc`;
-- a process named by the program, as `std/db` names a connection;
-- a read with a time limit that answers `""` when nothing came;
-- bytes;
-- counted as `shell`;
-- pipes first and the terminal second;
-- ended with the program.
+- a module `std/proc` (P-1);
+- a process named by the program, as `std/db` names a connection (P-2);
+- a read with a time limit that answers `""` when nothing came (P-3);
+- bytes (P-4);
+- counted as `shell` (P-5);
+- pipes first and the terminal second (P-6);
+- ended with the program (P-7);
+- the error output as a third stream, `p::read_err` (P-8).
 
-The plan is to build it in v0.0.13.
+Phase 1 is built in v0.0.13, in the order `HOW_TO_CHANGE_ZYMBOL.md` sets:
+the tree-walker first, then the VM; the two browser engines refuse the module
+with that reason in `corpus.toml`.
