@@ -1,0 +1,259 @@
+# Memory limits — a program must not take its host down
+
+> **Status: decided and built on 2026-12-15 (D-35), in v0.0.12.** The author asked
+> what happens when a Zymbol program runs out of memory, chose a limit read live
+> from the system over a fixed number, made the reserve and the swap the
+> administrator's decision, and asked for a `std/mem` module so a program can
+> decide what to do itself, and ruled it critical: it goes in v0.0.12, outside
+> the version's theme (D-04), because one probe rebooted a machine.
+
+## 1. What happened
+
+Four programs, run on 2026-12-15 in both Rust engines. On the x86 development
+machine each ran under `ulimit -v 2 GiB`; on a Raspberry Pi 4 (7.6 GiB of RAM,
+2 GiB of swap, `vm.overcommit_memory = 0`) with no limit at all.
+
+| Probe | Capped at 2 GiB | Uncapped, on the Pi |
+|---|---|---|
+| p1: `"x" $* 100000000000` | abort, exit 134 | abort, exit 134 |
+| p2: `s = s $* 2` in `@ { }` | abort, exit 134 | killed by the kernel (137) after 30 s, with 149 MiB of RAM and 15 MiB of swap left |
+| p3: `arr = arr$+ i` in `@ { }` | abort, exit 134 | **the machine rebooted** within two minutes, its swap at 0 |
+| p5: `a = [a, a, a, a]` in `@ { }` | abort, exit 134 | not reached: the Pi was rebooting |
+
+```zymbol
+arr = []
+i = 0
+!? { @ { arr = arr$+ i
+          i = i + 1 } } :! { >> "caught at " i ": " _err ¶ }
+>> "after" ¶
+```
+
+What a failed allocation is **not**, in Rust: a hole. The allocation that fails
+aborts the process; nothing writes past a buffer, nothing reads a null pointer.
+What it **is**: an abort with Rust's words (`memory allocation of N bytes
+failed`), that `!?` cannot catch, that runs no `:>`, and that leaves a core
+dump. And when nothing caps the process, the system pays first: the program
+grows into all the RAM and all the swap of the machine before anything stops
+it, and on the Pi what stopped it was a reboot.
+
+Two things were already right. The **stack** has had a limit since D7
+(GLB-133): 10 000 active calls, then a `##Depth` that `!?` catches. And
+**ranges are not values**: `a = 1..100000000000` is a semantic error, so no
+range is ever materialized.
+
+## 2. Why the limit is read, not written
+
+A number written in a configuration — or computed once at start — is a guess:
+the memory a program may use depends on what else runs on the machine at that
+moment, and on what the system lets a process see. Measured the same day:
+
+| Signal | x86, Debian desktop | Raspberry Pi kernel |
+|---|---|---|
+| `MemAvailable` | yes | yes |
+| Pressure stall information (`/proc/pressure/memory`) | yes | **no**, not built in |
+| cgroup v2 memory limit | yes (no limit set) | **no**, controller off |
+
+Windows has no overcommit: its wall is the commit charge, not the free RAM. A
+container's wall is its cgroup, not the machine's RAM. So the program reads
+the system **while it grows**, and stops before the system is left with less
+than a reserve.
+
+## 3. The decisions
+
+### M-1 — What is watched
+
+The memory the system can still give, read live:
+
+- **Linux**: `MemAvailable` from `/proc/meminfo` (plus `SwapFree` when the swap
+  counts, M-4), and the tightest cgroup v2 limit on the way up from the
+  process's own group: `memory.max − (memory.current − inactive_file)`, since the
+  kernel reclaims inactive page cache before it kills anything. cgroup v1 is not
+  read. `ulimit -v` and `ulimit -d` (`RLIMIT_AS` against `VmSize`, `RLIMIT_DATA`
+  against `VmData`) are the process's **own** wall (M-3).
+- **Windows**: `GlobalMemoryStatusEx` — the available physical memory, never
+  more than the commit still available (`ullAvailPageFile`), which is the real
+  wall; with the swap counted, the commit alone. A Job Object's per-process
+  limit, when one is set, is the process's own wall, against its own commit.
+- **macOS**: `kern.memorystatus_level` (the percentage of memory the kernel
+  considers available) times `hw.memsize`; with the swap counted, plus the free
+  part of `vm.swapusage`.
+- Anywhere else, or if the reading fails: nothing is watched, `std/mem` raises
+  `##IO`, and the program runs as before.
+
+### M-2 — When it is read
+
+**In the allocator, not in a thread.** A thread that looks every few
+milliseconds arrives late: p1 asked for 100 GB in one request, and p3 went from
+1 GiB to 2 GiB in one reallocation. Every thread counts the bytes it asks for;
+every **16 MiB** of requests, and before any single request of 16 MiB or more,
+the system is read again. A reading costs some microseconds; once per 16 MiB it
+is lost in the noise of the allocations themselves. The count of bytes is the
+one `zymbol run --count` already kept, in the same thread-local block, and the
+reading is out of line: measured with callgrind on `zyquality/bench/`, the
+allocator's part costs +0.5 % of the tree-walker's instructions and nothing
+measurable in the VM's.
+
+The reading must not allocate — it runs inside the allocator. It reads into a
+buffer on the stack, through the operating system directly (`open`/`read` on
+Unix, the Win32 call on Windows), with paths prepared once at start.
+
+### M-3 — What happens, and when
+
+Two lines, as D7 has a counter and a stack behind it:
+
+| Line | Crossed when the system would be left with | What happens |
+|---|---|---|
+| soft | less than the **reserve** | the request is granted; the engine raises `##Memory` at the next call or turn of a loop, and `!?` catches it like any other error |
+| hard | less than **half the reserve** | the request is refused: the process prints `error: out of memory: … — stopped` and exits with status 1 |
+
+A limit set on **this process alone** — `max` (M-4), `ulimit`, a Windows job —
+is a second wall with a band of its own: soft when less than an eighth of it
+would be left, hard only when a request would pass it, so it is never crossed.
+Measuring it against the system's reserve would stop every program at once
+under `ulimit -v 2G` on a machine whose reserve is 1.5 GiB. The worse of the two
+walls decides.
+
+**A large request foresees the next one.** A collection or a text that grows
+doubles its block — 1 GiB, then 2, then 4 — so one request jumps the whole band
+between the lines, and waiting for it to cross the soft line meant meeting the
+hard one (measured: `s = s $* 2` and `arr = arr$+ i` both did). A request of
+16 MiB or more is taken for what it nearly always is, one step of a growth:
+when **twice** it would not fit, the `##Memory` is raised now, with this step
+granted and room left to catch it.
+
+**Where it is raised.** At a call and at a jump back to the top of a loop —
+where `##Depth` is checked too, and where a program can go on growing without
+end. Checking before every instruction of the VM cost 4–6 % of the instructions
+of `zyquality/bench/` (callgrind); at calls and loop turns the cost is inside
+the noise.
+
+Between the two there is room for a `:!` block to run — to print, to free, to
+wait, to stop something else — and the reading is live, so after a `@~ 5000`
+the next request sees what was freed meanwhile.
+
+A growth whose size the engine knows in advance is checked **before** it is
+made, and a growth that would cross the soft line raises `##Memory` without
+allocating: `$*`, whose count can ask for any size at all (p1). Every other
+growth — a text that doubles (p2), a collection by `$+` (p3), many small values
+(p5) — is met by the allocator, foreseeing the next doubling. The hard line is
+left for what nobody can see coming: one instruction that grows past the wall by
+itself, as the output of a `<\ \>` that never ends, a file larger than the
+memory, a native library.
+
+The soft line is crossed **whoever took the memory**: when another process
+leaves the system without its reserve, the Zymbol program is stopped too.
+Protecting the host is the point, and the program cannot know whether the other
+process will give the memory back. The message says how much the system has
+left and what the reserve is, so it does not read as the program's fault.
+
+### M-4 — Who decides the numbers
+
+**The administrator.** Defaults, then a file, then the user, each layer only
+able to **tighten** what an administrator's file set:
+
+```toml
+# Linux and macOS: /etc/zymbol/zymbol.toml
+# Windows:         %ProgramData%\Zymbol\zymbol.toml
+[memory]
+reserve     = "10%"      # of the RAM, or a size: "800MiB"
+reserve_min = "256MiB"   # the reserve is never less than this
+swap        = false      # true: free swap counts as available memory
+max         = "4GiB"     # optional: no program may use more than this
+```
+
+| Layer | Where | May |
+|---|---|---|
+| defaults | built in | — reserve = max(256 MiB, 10 % of the RAM), no swap, no `max` |
+| administrator | the file above | set anything |
+| user | `~/.config/zymbol/zymbol.toml` (`$XDG_CONFIG_HOME`), `%APPDATA%\Zymbol\zymbol.toml` | set anything when there is no administrator's file; otherwise only tighten |
+| environment | `ZYMBOL_MEMORY_RESERVE`, `ZYMBOL_MEMORY_RESERVE_MIN`, `ZYMBOL_MEMORY_SWAP`, `ZYMBOL_MEMORY_MAX` | the same as the user |
+| command line | `zymbol run --max-memory SIZE` | the same as the user |
+
+Tighter means: a larger reserve, a smaller `max`, the swap not counted. A
+looser value under an administrator's file is not an error: it is ignored, and
+the program runs with the administrator's value. A file that cannot be read
+as this table says — an unknown key, a size with no unit Zymbol knows — stops
+`zymbol` before anything runs, with status 2: a limit nobody can read is not a
+limit.
+
+What a file cannot do is bind a user who builds their own `zymbol`. The wall an
+administrator controls is the cgroup (`MemoryMax=` in systemd, `--memory` in
+Docker, a Job Object on Windows), and M-1 reads it: a Zymbol program inside one
+stops with its own error before the kernel kills it.
+
+Sizes are written as a number of bytes or with `KiB`, `MiB`, `GiB` or `TiB`;
+the reserve also as a percentage of the RAM.
+
+### M-5 — `std/mem`
+
+Four functions, every one in bytes, every one reading live:
+
+| Function | Gives |
+|---|---|
+| `m::available()` | what the system can still give this program, counted as M-1 counts it — RAM, the cgroup, the swap if it counts, and `max` |
+| `m::reserve()` | the reserve in force |
+| `m::used()` | what this program occupies, as the system sees it (its resident set) |
+| `m::total()` | the memory there is: the RAM (plus the swap if it counts), never more than a cgroup's limit or `max` |
+
+`<\ "free -m" \>` does not replace it: `free` does not exist on Windows, and
+its numbers know nothing of the reserve or of the swap the administrator
+counted — a program that parsed them would decide with other numbers than the
+ones it is stopped by.
+
+Reading `std/mem` is an **effect**, `mem`, as `time` and `random` are: two runs
+give two answers. `zymbol check --effects` lists it, `--deny mem` refuses it.
+`##Memory` itself is no effect: any program can meet it.
+
+In the browser, a page cannot read the system's memory
+(`performance.memory` is Chrome's only, and deprecated), so the two web engines
+raise `##IO` from every `std/mem` function. A JavaScript `RangeError` for a
+text or a collection longer than the engine allows is reported as `##Memory`;
+the browser protects the host by closing the tab.
+
+```zymbol
+<# std/mem => m
+
+listo = #0
+intentos = 0
+@ listo == #0 && intentos < 3 {
+    !? {
+        resultado = procesar(datos)
+        listo = #1
+    } :! ##Memory {
+        >> "sin memoria: " _err ¶
+        >> "disponible " m::available() " · reserva " m::reserve() ¶
+        <\ "pkill -f cache_temporal" \>
+        @~ 5000
+        intentos = intentos + 1
+    }
+}
+```
+
+## 4. What it does not cover
+
+- **Releasing a value nested millions of levels deep** recurses in Rust, and in
+  the VM a 10 000 000-level `a = [a, a, a, a]` overflows the stack when it is
+  dropped, with or without this guard (measured on the commit before it). It is
+  not memory running out; it is recorded as a finding of its own.
+- **The hard line loses output.** The process exits from inside the
+  allocator; what `>>` had not yet flushed is lost, as it is today in an abort.
+- **A program built with `zymbol build`** runs its own copy of the engine,
+  without the guard, until the standalone template installs it.
+- **Unbounded growth the engine cannot see in advance** (M-3) reaches the hard
+  line, not `##Memory`: it stops cleanly, but it cannot be caught.
+- **cgroup v1** limits are not read.
+
+## 5. How it is held
+
+- Unit tests in `zymbol-common` for the two lines, against a reading the test
+  supplies, and for the layers of M-4.
+- `zymbol-cli/tests/cli_memory.rs` (11 tests): under `--max-memory 256MiB`, p1,
+  p2, p3 and p5 end in a `##Memory` that `!?` catches, in both engines, and the
+  program goes on; a command whose output passes the limit stops with Zymbol's
+  words and status 1; a configuration nobody can read stops with status 2;
+  `std/mem` reads the numbers in force.
+- The corpus: `errors/catchable/memory_family.zy` — `:! ##Memory` is a family of
+  its own, in all four engines; `stdlib/stdlib_mem.zy` — the four numbers, in
+  the Rust engines, the browser's excused with this document as the reason.
+- The probes of § 1, uncapped, on the Raspberry Pi — never on a machine someone
+  works on.
