@@ -761,7 +761,7 @@ door first.
 
 **Normative** — Every way a program reaches outside itself has its own mark or
 its own import, and the list is closed: `std/io`, `std/net`, `std/db`,
-`std/time`, `std/random`, `<\ … \>`, `</ … />`, `<<`, `><`. Auditing what a
+`std/time`, `std/random`, `std/mem`, `<\ … \>`, `</ … />`, `<<`, `><`. Auditing what a
 program may do is therefore a search over a closed list and not a
 flow-sensitive analysis — and with AGT-3, the audit is complete, because no gate
 can be reached through a name computed at runtime.
