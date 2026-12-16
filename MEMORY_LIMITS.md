@@ -71,6 +71,24 @@ The memory the system can still give, read live:
   only swap is zram, let a program take the system down to 31 MiB of RAM while
   the guard still saw 700 MiB free (2026-12-15); with zram excluded, `swap =
   true` there is the same as `false`, and says so by changing nothing.
+  **When the swap does not count, what the system is paying with it is taken
+  out.** Under pressure the kernel keeps `MemAvailable` up by writing the
+  coldest pages of the whole machine to disk, so it stops falling well above
+  zero — between 500 MiB and 1.4 GiB on one 15 GiB machine, from one hour to
+  the next — and a reserve under where it stops is never reached: with the
+  reserve at 0 a program took 6 GiB of disk swap and was still growing when a
+  watchdog killed it (2026-12-16). Every reading therefore also reads how much
+  swap on disk the *system* has in use, and the growth of it in the current
+  spell is taken out of `MemAvailable`; a spell ends after a minute without
+  growth. The swap of the whole system and not the program's own (`VmSwap`):
+  the pages the kernel writes out are the coldest anywhere — beside an idle
+  program holding 6 GiB it wrote out 4.8 GiB of *that* program's, and in
+  another run neither's, only the desktop's — so the program's own count would
+  have seen nothing, and the idle one would have been stopped in its place. A
+  minute and not less because the kernel writes in batches, about 100 MiB at a
+  time, as far apart as the growth is slow: with a window of two seconds the
+  tree-walker, which grows slower than the VM, was reset between batches and
+  pushed 2.9 GiB into the swap unstopped.
   The process's **own** wall (M-3) is the tightest of the cgroup v2 limits on
   the way up from its group — `memory.max − (memory.current − inactive_file)`,
   since the kernel reclaims inactive page cache before it kills anything — and
@@ -163,6 +181,16 @@ left for what nobody can see coming: one instruction that grows past the wall by
 itself, as the output of a `<\ \>` that never ends, a file larger than the
 memory, a native library.
 
+**Several programs at once share nothing but the kernel.** Each reads the
+same `MemAvailable` and the same swap, which already count what every other
+process — Zymbol or not — has taken; sixteen programs growing together were
+each stopped with the system 1.5 GiB above the reserve's line, and the same
+sixteen pushed nothing into the swap. What one cannot see is another's
+*next* step: eight programs doubling at the same moment each foresaw its own
+doubling, were each granted it, and together took the system to 417–667 MiB
+and 3.7–4.8 GiB of swap before the readings after caught up — every one of
+them still ended in a caught `##Memory` (§ 4).
+
 The soft line is crossed **whoever took the memory**: when another process
 leaves the system without its reserve, the Zymbol program is stopped too.
 Protecting the host is the point, and the program cannot know whether the other
@@ -221,7 +249,7 @@ Four functions, every one in bytes, every one reading live:
 
 | Function | Gives |
 |---|---|
-| `m::available()` | what the system can still give this program, counted as M-1 counts it — RAM, the swap on disk if it counts, and the tightest of the cgroup, `ulimit` and `max` |
+| `m::available()` | what the system can still give this program, counted as M-1 counts it — RAM, the swap on disk if it counts (and, if it does not, less what the system is paying with it), and the tightest of the cgroup, `ulimit` and `max` |
 | `m::reserve()` | the reserve in force |
 | `m::used()` | what this program occupies, as the system sees it (its resident set) |
 | `m::total()` | the memory there is: the RAM (plus the swap on disk if it counts), never more than a cgroup's limit, `ulimit` or `max` |
@@ -274,8 +302,22 @@ intentos = 0
 - **A cgroup or a `max` smaller than about 64 MiB** has a band narrower than
   what a thread may take between two readings, and a growth can meet the hard
   line there instead of `##Memory`.
+- **A growth slower than about 100 MiB of swap a minute** is not caught by
+  the swap it costs (M-1): its spells end between the kernel's batches. Such a
+  growth takes hours to fill a swap, and what ends it is the kernel's OOM
+  killer, which kills the largest process — the one growing.
+- **Several programs doubling at the same moment** each foresee only their
+  own next step (M-3). Eight copies of `s = s $* 2` started together took a
+  15 GiB machine to 417 MiB available and 4.8 GiB of swap; all eight were
+  caught. Seeing each other's next step would need a shared ledger between
+  programs, which is not built.
+- **With the reserve at 0** there is no band between the two lines, and a
+  growth the engine does not foresee stops at the hard line (status 1) rather
+  than in a `##Memory`: an administrator who sets it has asked for exactly
+  that.
 - **The Windows and macOS readers** were compiled, not run, when this was
-  written.
+  written, and do not take out the swap the system pays (M-1): that was
+  measured on Linux only.
 
 Corrected alongside: a value nested millions of levels deep —
 `a = [a]` ten million times — overflowed the stack when it was released, in
@@ -288,7 +330,9 @@ guard since the same day (`zymbol_host::memory::Guarded`).
 
 - Unit tests in `zymbol-common` for the two lines, against a reading the test
   supplies, and for the layers of M-4.
-- Unit tests in `zymbol-host` for reading `/proc/swaps` without zram, and in
+- Unit tests in `zymbol-host` for reading `/proc/swaps` without zram and for a
+  spell of swap growth (counted across batches, given back when pages return,
+  over after a minute), and in
   `zymbol-common` for the band of a small wall and the message of a foreseen
   growth.
 - `zymbol-cli/tests/cli_memory.rs` (11 tests): under `--max-memory 256MiB`, p1,
@@ -299,13 +343,28 @@ guard since the same day (`zymbol_host::memory::Guarded`).
 - The corpus: `errors/catchable/memory_family.zy` — `:! ##Memory` is a family of
   its own, in all four engines; `stdlib/stdlib_mem.zy` — the four numbers, in
   the Rust engines, the browser's excused with this document as the reason.
-- The probes of § 1, uncapped, on the Raspberry Pi — never on a machine someone
-  works on. On 2026-12-15 they were run there against every setting that could
+- The probes of § 1, uncapped, on the Raspberry Pi — and on a workstation only
+  at the author's request and beside a watchdog that kills the probes first. On 2026-12-15 they were run there against every setting that could
   weaken the guard: the defaults, `--max-memory` larger than the RAM, `ulimit -v`
   and `-d`, `swap = true` over zram, a reserve of 16 MiB, a reserve of 0, a
   reserve of 0 with the swap counted, four processes at once and two with no
   reserve. Every run ended in a caught `##Memory` or a clean stop; the Pi was
   never restarted.
+- On 2026-12-16, at the author's request, on the workstation itself (15 GiB of
+  RAM, 16 GiB of swap on an NVMe disk), with the probes and a watchdog that
+  killed them if the system fell under 150 MiB available for 3 s or 512 MiB of
+  free swap — a line in its log meaning the guard had failed. The defaults,
+  both engines, the swap counted, a reserve of 0, `--max-memory 40GiB`, 8 and
+  16 programs at once, a nesting of ten million levels: the kernel killed
+  nothing and the machine was never restarted, but the watchdog fired in every
+  run with the reserve at 0, which is how the swap the system pays (M-1) was
+  found. With it, every run ends in a caught `##Memory` or a clean stop, the
+  watchdog never fires, and the reserve-0 runs push 0.8–2.2 GiB into the swap
+  where they pushed it all. Two controls were added: an idle program of 6 GiB
+  beside a growing one (whose pages the kernel writes out), and eight
+  programs doubling at once (§ 4). The probes, the watchdog and the runner are
+  kept in `zyquality/stress/`, outside the gate and refused without
+  `ZYQ_STRESS=yes`.
 - Inside `systemd-run --user --scope -p MemoryMax=…` (96, 128, 256, 300 and
   512 MiB), which is safe on any machine because the cgroup is the cap:
   `arr$+` and blocks of 15 MiB end in a caught `##Memory` in both engines.
