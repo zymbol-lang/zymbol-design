@@ -64,12 +64,18 @@ than a reserve.
 
 The memory the system can still give, read live:
 
-- **Linux**: `MemAvailable` from `/proc/meminfo` (plus `SwapFree` when the swap
-  counts, M-4), and the tightest cgroup v2 limit on the way up from the
-  process's own group: `memory.max − (memory.current − inactive_file)`, since the
-  kernel reclaims inactive page cache before it kills anything. cgroup v1 is not
-  read. `ulimit -v` and `ulimit -d` (`RLIMIT_AS` against `VmSize`, `RLIMIT_DATA`
-  against `VmData`) are the process's **own** wall (M-3).
+- **Linux**: `MemAvailable` from `/proc/meminfo`, plus — when the swap counts
+  (M-4) — the free swap **on disk**, from `/proc/swaps`. A `/dev/zram*` device
+  is not counted: zram is compressed RAM, and what it holds comes out of the
+  same `MemAvailable` already counted. Counting it on the Raspberry Pi, whose
+  only swap is zram, let a program take the system down to 31 MiB of RAM while
+  the guard still saw 700 MiB free (2026-12-15); with zram excluded, `swap =
+  true` there is the same as `false`, and says so by changing nothing.
+  The process's **own** wall (M-3) is the tightest of the cgroup v2 limits on
+  the way up from its group — `memory.max − (memory.current − inactive_file)`,
+  since the kernel reclaims inactive page cache before it kills anything — and
+  of `ulimit -v` and `ulimit -d` (`RLIMIT_AS` against `VmSize`, `RLIMIT_DATA`
+  against `VmData`). cgroup v1 is not read.
 - **Windows**: `GlobalMemoryStatusEx` — the available physical memory, never
   more than the commit still available (`ullAvailPageFile`), which is the real
   wall; with the swap counted, the commit alone. A Job Object's per-process
@@ -106,12 +112,23 @@ Two lines, as D7 has a counter and a stack behind it:
 | soft | less than the **reserve** | the request is granted; the engine raises `##Memory` at the next call or turn of a loop, and `!?` catches it like any other error |
 | hard | less than **half the reserve** | the request is refused: the process prints `error: out of memory: … — stopped` and exits with status 1 |
 
-A limit set on **this process alone** — `max` (M-4), `ulimit`, a Windows job —
-is a second wall with a band of its own: soft when less than an eighth of it
-would be left, hard only when a request would pass it, so it is never crossed.
-Measuring it against the system's reserve would stop every program at once
-under `ulimit -v 2G` on a machine whose reserve is 1.5 GiB. The worse of the two
-walls decides.
+A limit set on **this process alone** — `max` (M-4), a cgroup, `ulimit`, a
+Windows job — is a second wall with a band of its own: soft when less than an
+eighth of it would be left, but never a band narrower than two readings
+(32 MiB) nor wider than half the limit; hard only when a request would pass
+it, so it is never crossed. Measuring it against the system's reserve would
+stop every program at once under `ulimit -v 2G` on a machine whose reserve is
+1.5 GiB. The worse of the two walls decides.
+
+**A cgroup is the program's box, not the host.** It used to be read as the
+system's wall, with the reserve taken out of it: inside `MemoryMax=256M` the
+reserve's floor of 256 MiB left the program nothing, and an array was stopped
+at 262 145 elements (2026-12-15). The reserve protects the host; inside a
+cgroup the kernel already does, killing inside the group and never outside it.
+So the cgroup is the program's own wall, and the reserve is measured against
+the machine. The band's floor of two readings came out of the same
+measurement: at `MemoryMax=128M` an eighth is 16 MiB, one reading's worth, and
+blocks of 15 MiB jumped it into the hard line.
 
 **A large request foresees the next one.** A collection or a text that grows
 doubles its block — 1 GiB, then 2, then 4 — so one request jumps the whole band
@@ -119,7 +136,13 @@ between the lines, and waiting for it to cross the soft line meant meeting the
 hard one (measured: `s = s $* 2` and `arr = arr$+ i` both did). A request of
 16 MiB or more is taken for what it nearly always is, one step of a growth:
 when **twice** it would not fit, the `##Memory` is raised now, with this step
-granted and room left to catch it.
+granted and room left to catch it. Its message names that growth, not what
+is left now — which is still over the line, and once read as a contradiction
+(*"the system has 10 MiB left, under the reserve of 0 B"*):
+
+```
+##Memory(out of memory: the next step, 32 MiB more, would leave the system 0 B, under the reserve of 0 B)
+```
 
 **Where it is raised.** At a call and at a jump back to the top of a loop —
 where `##Depth` is checked too, and where a program can go on growing without
@@ -181,6 +204,14 @@ administrator controls is the cgroup (`MemoryMax=` in systemd, `--memory` in
 Docker, a Job Object on Windows), and M-1 reads it: a Zymbol program inside one
 stops with its own error before the kernel kills it.
 
+**What a command run by the program inherits.** A command run with `<\ … \>`
+is another process. It inherits `ulimit` and the cgroup, as every child does —
+measured: `ulimit -v` inside it answers the parent's, and it runs in the
+parent's scope — but not the reserve, `max` or `--max-memory`, which are this
+process's own reading of the system. A command that grows without end meets
+the kernel, not `##Memory`. A program that launches something heavy can ask
+`m::available()` first, or run it under `ulimit -v`.
+
 Sizes are written as a number of bytes or with `KiB`, `MiB`, `GiB` or `TiB`;
 the reserve also as a percentage of the RAM.
 
@@ -190,10 +221,10 @@ Four functions, every one in bytes, every one reading live:
 
 | Function | Gives |
 |---|---|
-| `m::available()` | what the system can still give this program, counted as M-1 counts it — RAM, the cgroup, the swap if it counts, and `max` |
+| `m::available()` | what the system can still give this program, counted as M-1 counts it — RAM, the swap on disk if it counts, and the tightest of the cgroup, `ulimit` and `max` |
 | `m::reserve()` | the reserve in force |
 | `m::used()` | what this program occupies, as the system sees it (its resident set) |
-| `m::total()` | the memory there is: the RAM (plus the swap if it counts), never more than a cgroup's limit or `max` |
+| `m::total()` | the memory there is: the RAM (plus the swap on disk if it counts), never more than a cgroup's limit, `ulimit` or `max` |
 
 `<\ "free -m" \>` does not replace it: `free` does not exist on Windows, and
 its numbers know nothing of the reserve or of the swap the administrator
@@ -231,22 +262,35 @@ intentos = 0
 
 ## 4. What it does not cover
 
-- **Releasing a value nested millions of levels deep** recurses in Rust, and in
-  the VM a 10 000 000-level `a = [a, a, a, a]` overflows the stack when it is
-  dropped, with or without this guard (measured on the commit before it). It is
-  not memory running out; it is recorded as a finding of its own.
 - **The hard line loses output.** The process exits from inside the
   allocator; what `>>` had not yet flushed is lost, as it is today in an abort.
-- **A program built with `zymbol build`** runs its own copy of the engine,
-  without the guard, until the standalone template installs it.
+  Flushing from there is not safe: the request may come from inside a write to
+  the output, whose buffer is then already taken.
+- **A command run with `<\ … \>`** is watched by `ulimit` and the cgroup it
+  inherits, not by this guard (M-4).
 - **Unbounded growth the engine cannot see in advance** (M-3) reaches the hard
   line, not `##Memory`: it stops cleanly, but it cannot be caught.
 - **cgroup v1** limits are not read.
+- **A cgroup or a `max` smaller than about 64 MiB** has a band narrower than
+  what a thread may take between two readings, and a growth can meet the hard
+  line there instead of `##Memory`.
+- **The Windows and macOS readers** were compiled, not run, when this was
+  written.
+
+Corrected alongside: a value nested millions of levels deep —
+`a = [a]` ten million times — overflowed the stack when it was released, in
+both engines, with no memory pressure at all. It was GLB-154, and is
+corrected: the contents of a collection release without recursion
+(`zymbol_common::nest`). The executables `zymbol build` writes install the
+guard since the same day (`zymbol_host::memory::Guarded`).
 
 ## 5. How it is held
 
 - Unit tests in `zymbol-common` for the two lines, against a reading the test
   supplies, and for the layers of M-4.
+- Unit tests in `zymbol-host` for reading `/proc/swaps` without zram, and in
+  `zymbol-common` for the band of a small wall and the message of a foreseen
+  growth.
 - `zymbol-cli/tests/cli_memory.rs` (11 tests): under `--max-memory 256MiB`, p1,
   p2, p3 and p5 end in a `##Memory` that `!?` catches, in both engines, and the
   program goes on; a command whose output passes the limit stops with Zymbol's
@@ -256,4 +300,12 @@ intentos = 0
   its own, in all four engines; `stdlib/stdlib_mem.zy` — the four numbers, in
   the Rust engines, the browser's excused with this document as the reason.
 - The probes of § 1, uncapped, on the Raspberry Pi — never on a machine someone
-  works on.
+  works on. On 2026-12-15 they were run there against every setting that could
+  weaken the guard: the defaults, `--max-memory` larger than the RAM, `ulimit -v`
+  and `-d`, `swap = true` over zram, a reserve of 16 MiB, a reserve of 0, a
+  reserve of 0 with the swap counted, four processes at once and two with no
+  reserve. Every run ended in a caught `##Memory` or a clean stop; the Pi was
+  never restarted.
+- Inside `systemd-run --user --scope -p MemoryMax=…` (96, 128, 256, 300 and
+  512 MiB), which is safe on any machine because the cgroup is the cap:
+  `arr$+` and blocks of 15 MiB end in a caught `##Memory` in both engines.
