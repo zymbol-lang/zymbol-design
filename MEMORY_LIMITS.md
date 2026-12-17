@@ -309,8 +309,13 @@ intentos = 0
 - **Several programs doubling at the same moment** each foresee only their
   own next step (M-3). Eight copies of `s = s $* 2` started together took a
   15 GiB machine to 417 MiB available and 4.8 GiB of swap; all eight were
-  caught. Seeing each other's next step would need a shared ledger between
-  programs, which is not built.
+  caught. On a Raspberry Pi, under the defaults, they took it to 33 MiB
+  before a watchdog killed them (2026-12-16). A ledger shared between
+  programs, in which each announced its next step, was built and measured
+  that day and **ruled out by the author**: a file every program writes is a
+  risk opened, not a control. The control stays in the configuration — a
+  reserve the administrator raises on a machine that runs many programs at
+  once — and in the guard; past them, the operating system does the rest.
 - **With the reserve at 0** there is no band between the two lines, and a
   growth the engine does not foresee stops at the hard line (status 1) rather
   than in a `##Memory`: an administrator who sets it has asked for exactly
