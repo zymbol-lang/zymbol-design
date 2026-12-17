@@ -131,12 +131,25 @@ Two lines, as D7 has a counter and a stack behind it:
 | hard | less than **half the reserve** | the request is refused: the process prints `error: out of memory: … — stopped` and exits with status 1 |
 
 A limit set on **this process alone** — `max` (M-4), a cgroup, `ulimit`, a
-Windows job — is a second wall with a band of its own: soft when less than an
-eighth of it would be left, but never a band narrower than two readings
-(32 MiB) nor wider than half the limit; hard only when a request would pass
-it, so it is never crossed. Measuring it against the system's reserve would
-stop every program at once under `ulimit -v 2G` on a machine whose reserve is
-1.5 GiB. The worse of the two walls decides.
+Windows job — is a second wall with a band of its own: hard when less than
+two readings' worth (32 MiB, never more than a quarter of the limit) would be
+left, soft when less than an eighth of it over that margin would be — but never
+a soft band narrower than four readings, nor wider than half the limit. The
+margin is not optional (2026-12-17): it was 0, hard only when a request alone
+would pass the wall, and inside a cgroup of 1 GiB small requests reached
+`memory.max` between two readings — the guard reads every 16 MiB asked for,
+and the kernel does not wait for the next one — and the kernel killed the
+program with no message; the desktop said "an application was forcibly
+stopped". The same code with only the margin added stopped cleanly instead,
+four runs of four. Two readings, because what a program
+occupies grows faster than what it asks for when its blocks are small: the
+allocator rounds each up. And four readings of soft band, because one request
+can be a large one, read when it is made: under `--max-memory 256MiB` the band
+over the margin was 32 MiB, and cutting a text into lines asked for the 32 MiB
+of its array of parts at once and jumped it into the hard line. Measuring it
+against the system's reserve would stop every program at once under
+`ulimit -v 2G` on a machine whose reserve is 1.5 GiB. The worse of the two
+walls decides.
 
 **A cgroup is the program's box, not the host.** It used to be read as the
 system's wall, with the reserve taken out of it: inside `MemoryMax=256M` the
@@ -166,7 +179,13 @@ is left now — which is still over the line, and once read as a contradiction
 where `##Depth` is checked too, and where a program can go on growing without
 end. Checking before every instruction of the VM cost 4–6 % of the instructions
 of `zyquality/bench/` (callgrind); at calls and loop turns the cost is inside
-the noise.
+the noise. And **inside one operation that builds many values from one
+input**, every 1024 of them (`zymbol_common::memory::within`): `$/` and its
+fused forms in the VM, and `io::read_lines`. Such an operation makes no call
+and no loop turn until it ends, so a pending `##Memory` was never raised in
+it: 256 MiB of text cut into seven million lines crossed the soft line and went
+on to the hard one (2026-12-17). Now it gives up, drops what it built, and the
+`##Memory` is caught.
 
 Between the two there is room for a `:!` block to run — to print, to free, to
 wait, to stop something else — and the reading is live, so after a `@~ 5000`
@@ -174,12 +193,16 @@ the next request sees what was freed meanwhile.
 
 A growth whose size the engine knows in advance is checked **before** it is
 made, and a growth that would cross the soft line raises `##Memory` without
-allocating: `$*`, whose count can ask for any size at all (p1). Every other
+allocating: `$*`, whose count can ask for any size at all (p1), and
+`io::read` and `io::read_bytes`, which ask for a whole file at once — a file of
+4 GiB under a limit of 1 GiB stopped with status 1 inside `!?` until they did
+(2026-12-17). A file larger than the memory is read **by parts**
+(`io::read_lines`, `io::read_bytes_at`, D-36): what one call holds is bounded by
+its count. Every other
 growth — a text that doubles (p2), a collection by `$+` (p3), many small values
 (p5) — is met by the allocator, foreseeing the next doubling. The hard line is
 left for what nobody can see coming: one instruction that grows past the wall by
-itself, as the output of a `<\ \>` that never ends, a file larger than the
-memory, a native library.
+itself, as the output of a `<\ \>` that never ends, or a native library.
 
 **Several programs at once share nothing but the kernel.** Each reads the
 same `MemAvailable` and the same swap, which already count what every other
@@ -298,10 +321,17 @@ intentos = 0
   inherits, not by this guard (M-4).
 - **Unbounded growth the engine cannot see in advance** (M-3) reaches the hard
   line, not `##Memory`: it stops cleanly, but it cannot be caught.
+- **An operation that builds many values looks for a pending `##Memory` only
+  where it was taught to** (M-3): `$/`, its fused forms and `io::read_lines`.
+  Another one that builds a large collection from one input in a single step —
+  `json::decode` of a huge text, a sort, a dictionary built at once — has not
+  been audited, and may still meet the hard line instead; the way to cover it
+  is the same one line in its loop.
 - **cgroup v1** limits are not read.
-- **A cgroup or a `max` smaller than about 64 MiB** has a band narrower than
-  what a thread may take between two readings, and a growth can meet the hard
-  line there instead of `##Memory`.
+- **A cgroup or a `max` smaller than 192 MiB** has a soft band narrower than
+  four readings, and one smaller than 128 MiB narrower than two — what a thread
+  may take between two readings: a growth can meet the hard line there instead
+  of `##Memory`.
 - **A growth slower than about 100 MiB of swap a minute** is not caught by
   the swap it costs (M-1): its spells end between the kernel's batches. Such a
   growth takes hours to fill a swap, and what ends it is the kernel's OOM
@@ -373,3 +403,13 @@ guard since the same day (`zymbol_host::memory::Guarded`).
 - Inside `systemd-run --user --scope -p MemoryMax=…` (96, 128, 256, 300 and
   512 MiB), which is safe on any machine because the cgroup is the cap:
   `arr$+` and blocks of 15 MiB end in a caught `##Memory` in both engines.
+- On 2026-12-17, files of 64 MiB to 4 GiB, read whole, cut into lines and read
+  as bytes, in cgroups of 1 and 3 GiB, under `--max-memory 1GiB` and against
+  the system's wall: before, a whole read stopped with status 1 inside `!?`,
+  and cutting lines inside a cgroup ended in the kernel's SIGKILL; after, every
+  run ends in a caught `##Memory`, in both engines, and the kernel kills
+  nothing. The same day the cursor of D-36 summed a column of a 4 GiB CSV inside
+  a cgroup of 256 MiB with a peak of 11 MiB, in both engines, as Python summed
+  it. The battery's groups `files` and `cgroup` (`zyquality/stress/`) keep those
+  cases; `stdlib/stdlib_io_parts.zy` and `errors/runtime/io_parts_out_of_range.zy`
+  hold the cursor in all four engines.
