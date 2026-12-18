@@ -107,7 +107,15 @@ The memory the system can still give, read live:
   limit, when one is set, is the process's own wall, against its own commit.
 - **macOS**: `kern.memorystatus_level` (the percentage of memory the kernel
   considers available) times `hw.memsize`; with the swap counted, plus the free
-  part of `vm.swapusage`.
+  part of `vm.swapusage`; with it not counted, less the swap the system pays in
+  the current spell, as on Linux. macOS keeps that level up by compressing
+  pages and growing a swap that has no cap: on GitHub's runners it never fell
+  under a third of the memory while a program pushed 21.8 GB into the swap
+  (GLB-160, 2026-12-18). And the kernel's own word is read too,
+  `kern.memorystatus_vm_pressure_level`: a warning raises `##Memory`, critical
+  pressure stops the program — jetsam killed programs with the level still
+  high, when pages of text that compress well had filled the compressor. The
+  author's option C of GLB-160.
 - Anywhere else, or if the reading fails: nothing is watched, `std/mem` raises
   `##IO`, and the program runs as before.
 
@@ -136,6 +144,18 @@ Two lines, as D7 has a counter and a stack behind it:
 |---|---|---|
 | soft | less than the **reserve** | the request is granted; the engine raises `##Memory` at the next call or turn of a loop, and `!?` catches it like any other error |
 | hard | less than **half the reserve** | the request is refused: the process prints `error: out of memory: … — stopped` and exits with status 1 |
+
+**With the swap counted** (M-4), the system's count includes the free swap,
+and a third line watches the RAM alone: when it would fall under **half the
+reserve**, a `##Memory` — never a stop, since the swap does count. The kernel
+writes pages out more slowly than a program grows: on GitHub's runners (3 GiB
+of swap on disk) the RAM fell to 50–150 MiB before the swap took any of it, and
+on a Raspberry Pi with 4 GiB of swap on its card to 19–27 MiB; with this line
+the same probes were caught with 375–423 MiB of RAM left (2026-12-18, the
+author's option B).
+
+**Where the system reports its own pressure** (macOS), a warning raises
+`##Memory` whatever the count says, and critical pressure stops the program.
 
 A limit set on **this process alone** — `max` (M-4), a cgroup, `ulimit`, a
 Windows job — is a second wall with a band of its own: hard when less than
@@ -357,9 +377,11 @@ intentos = 0
   growth the engine does not foresee stops at the hard line (status 1) rather
   than in a `##Memory`: an administrator who sets it has asked for exactly
   that.
-- **The Windows and macOS readers** were compiled, not run, when this was
-  written, and do not take out the swap the system pays (M-1): that was
-  measured on Linux only.
+- **Windows** was run on GitHub's runners on 2026-12-18 and held everywhere,
+  its Job Object included. It does not take out the swap the system pays: its
+  wall is the commit charge, and there it was never needed.
+- **macOS** did not hold on those runners (GLB-160): the reading of option C
+  above is the answer, and is checked on the same runners.
 
 Corrected alongside: a value nested millions of levels deep —
 `a = [a]` ten million times — overflowed the stack when it was released, in
