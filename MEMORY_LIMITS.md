@@ -91,7 +91,14 @@ The memory the system can still give, read live:
   pushed 2.9 GiB into the swap unstopped.
   The process's **own** wall (M-3) is the tightest of the cgroup v2 limits on
   the way up from its group — `memory.max − (memory.current − inactive_file)`,
-  since the kernel reclaims inactive page cache before it kills anything — and
+  since the kernel reclaims inactive page cache before it kills anything —
+  the **clean** part of it: a page written and not yet on disk (`file_dirty`,
+  `file_writeback`) is inactive cache too, and cannot be reclaimed until the
+  disk has it. A file of 256 MiB written and read straight back was all dirty;
+  counted as room, the program grew into it and the kernel killed it, on
+  GitHub's runners, in every sample (GLB-159). The credit is also never more
+  than what `memory.current` holds besides the program's own resident memory —
+  and
   of `ulimit -v` and `ulimit -d` (`RLIMIT_AS` against `VmSize`, `RLIMIT_DATA`
   against `VmData`). cgroup v1 is not read.
 - **Windows**: `GlobalMemoryStatusEx` — the available physical memory, never
