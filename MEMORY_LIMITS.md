@@ -115,7 +115,13 @@ The memory the system can still give, read live:
   `kern.memorystatus_vm_pressure_level`: a warning raises `##Memory`, critical
   pressure stops the program — jetsam killed programs with the level still
   high, when pages of text that compress well had filled the compressor. The
-  author's option C of GLB-160.
+  author's option C of GLB-160. And that compressor is read as well: XNU counts
+  it exhausted, and kills the process with the most memory compressed, once it
+  holds 98 % of the pages it may (`vm.compressor_segment_pages_compressed`
+  against 98 % of `vm.compressor_segment_pages_compressed_limit`, times
+  `hw.pagesize`). On GitHub's runners the last readings before such a kill
+  were 44 855 and 44 703 MiB of a limit of 45 806, with the level at 76 % and
+  no pressure reported (2026-12-18). Its room is a wall of its own (M-3).
 - Anywhere else, or if the reading fails: nothing is watched, `std/mem` raises
   `##IO`, and the program runs as before.
 
@@ -156,6 +162,13 @@ author's option B).
 
 **Where the system reports its own pressure** (macOS), a warning raises
 `##Memory` whatever the count says, and critical pressure stops the program.
+
+**Where the system caps its memory compressor** (macOS), the room the
+compressor has left is a wall with the system's own band: under the reserve a
+`##Memory`, under half of it the program stops. It is not the same count as
+what is available: pages that compress well — a text of one letter, a buffer of
+zeros — fill the compressor while the RAM looks three-quarters free, and the
+kernel kills on it. `mem::available()` is never more than that room.
 
 A limit set on **this process alone** — `max` (M-4), a cgroup, `ulimit`, a
 Windows job — is a second wall with a band of its own: hard when less than
@@ -381,7 +394,10 @@ intentos = 0
   its Job Object included. It does not take out the swap the system pays: its
   wall is the commit charge, and there it was never needed.
 - **macOS** did not hold on those runners (GLB-160): the reading of option C
-  above is the answer, and is checked on the same runners.
+  above is the answer, and is checked on the same runners. After option C the
+  pressure warning caught the probes whose pages do not compress; the one of
+  one-letter blocks was still killed, for the compressor's room, which is now
+  read too.
 
 Corrected alongside: a value nested millions of levels deep —
 `a = [a]` ten million times — overflowed the stack when it was released, in
