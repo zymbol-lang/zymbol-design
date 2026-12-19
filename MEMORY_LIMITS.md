@@ -397,7 +397,10 @@ intentos = 0
   above is the answer, and is checked on the same runners. After option C the
   pressure warning caught the probes whose pages do not compress; the one of
   one-letter blocks was still killed, for the compressor's room, which is now
-  read too.
+  read too. With it, on 2026-12-19, every macOS group held and the system
+  killed no process: the probes were caught with 676–709 MiB of the
+  compressor's room left, and with a reserve of 0 the guard stopped the
+  program itself at the wall.
 
 Corrected alongside: a value nested millions of levels deep —
 `a = [a]` ten million times — overflowed the stack when it was released, in
