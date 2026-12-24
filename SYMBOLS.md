@@ -200,6 +200,20 @@ characters, because the negative definition does not claim them.[^quotes] This i
 consequence of the design rather than a defect in it: the alternative is a positive
 allowlist, which is the thing the open class exists to avoid.
 
+The boundary decides which characters a name is made of; what the name *is*
+comes after. A name is read in NFC, Unicode's canonical composition (D-20,
+decided 2026-11-23): `й` typed as U+0439 and as `и` + U+0306 is one name,
+because Unicode declares them one letter and they look the same by definition.
+Only canonical equivalence counts — `ﬁ` and `fi` look different and are
+different names. Strings are data and keep what was written, and so does a
+module path, which names a file.
+
+Names that only look alike — the Latin `a` and the Cyrillic `а` — are different
+names, and stay valid. Only an editor says that two names of one file look the
+same, by Unicode's confusable skeleton (UTS #39); the terminal says nothing
+(D-21, decided 2026-11-24, after the rule of 2026-09-25 for characters that look
+like a symbol).
+
 #### 2.4 How the inventory may grow
 
 The operator class is closed in the sense that adding to it is a deliberate act with a
@@ -596,14 +610,14 @@ the meta level to the type level proper.
 | `# name` | module declaration | file → named module |
 | `#>` / `<#` | export / import | module surface |
 | `#1` / `#0` | Bool literals | typed truth, not integers |
-| `#\|x\|` | numeric eval of a string | value → number |
+| `#\|x\|` | numeric eval of a string, or a character's code (v0.0.12) | value → number |
 | `x#?` | type metadata → `(symbol, count, display)` | value → meta |
 | `#.N\|x\|` / `#!N\|x\|` | round / truncate N decimals | value → display |
 | `#,\|x\|` / `#^\|x\|` | comma / scientific format | value → display |
 | `#d₀d₉#` | numeral-mode switch | display script |
-| `##.` / `###` / `##!` / `##'` | cast to Float / Int-round / Int-truncate / Char | type crossing |
+| `##.` / `###` / `##!` | cast to Float / Int-round / Int-truncate | type crossing |
 | `##"` | String marker | type, input typespec only |
-| `##'` | Char marker | type, input typespec, and the Int → Char cast in an expression |
+| `##'` | Char marker | type and input typespec (the Int → Char cast it also was in an expression, v0.0.10–v0.0.11, is `\|n\|` since v0.0.12) |
 
 **The type-symbol paradigm is iconic.** The values returned by `#?` are miniatures of each
 type's own notation, which is why they need no table to learn:
@@ -645,10 +659,20 @@ after `>>` selects *what aspect* of the surface is acted on.
 | `>>!` | clear the screen | OUT + FRC — force the surface to a known state |
 | `>>?` | query terminal size (`(H, W) = >>?`) | OUT + IRR — ask the surface a question |
 | `>>~ (…) > items` | positioned / styled output | OUT + MOD — modify position and style |
+| `>>~ (row, col)` | the terminal's cursor, shown there; `(0, 0)` hides it | OUT + MOD — modify the position, with no payload |
 | `>>\| { }` | TUI block: alternate screen + raw mode | OUT + GATE — a controlled region |
 
 The internal `>` in `>>~ (5,10) > "text"` is the direction mark again, introducing the
 payload after the style tuple.
+
+**`>>~ (row, col)` — the cursor, with no new mark** (D-16, 2026-11-23). Without the `>` there
+is no payload, and what `>>~` modifies is left alone: the position. So the terminal's cursor
+is shown there, and stays there while the program draws elsewhere, until another
+`>>~ (row, col)` moves it. `(0, 0)` hides it: rows and columns count from 1, and a colour
+slot already reads `0` as "the terminal's own", which inside `>>|` is hidden. Only a place is
+accepted, because a style has nothing to apply to. The alternatives were `t::cursor(r, c)` in
+`std/term`, which would have taken one member out of the screen channel's family, and
+leaving it as it was, with an editor drawing its own caret (`interpreter/ROADMAP_V0012_ES.md`).
 
 #### 8.5 `<<` — IN, the inward stream
 
@@ -686,6 +710,22 @@ budget.
 The irrealis form still yields a `Char`; what it cannot do is promise a *meaningful* one, so
 it answers with the null character.[^sentinel] Irrealis narrows the guarantee, not the
 type — which is what keeps `?` a suffix rather than a different operator.
+
+**`<<| k, m` — the modifiers, with no new mark** (D-14, 2026-11-22). The keys that are not
+text arrive as glyphs, the way the arrows always did: `⇱ ⇲ ⇞ ⇟ ⌦ ⇤` and `①`–`⑫` (D-13).
+What a glyph cannot carry is the Shift, Alt or Ctrl held with it. A second target after a
+comma receives them as an `Int`: Shift 1, Alt 2, Ctrl 4. The comma is the list separator the
+language already writes everywhere, and `<<|` keeps its single meaning, "one key". The
+form says how many values come in by how many names it has, as a destructuring does.
+Shift is not reported on text, because the character already shows it (D-15). The
+alternatives were a stateful `t::mods()` in `std/term`, and fixing Ctrl+arrow alone while
+Shift+→ stayed out of reach. Both were turned down (`interpreter/ROADMAP_V0012_ES.md`).
+
+**`⤢` — a change of the window's size, read as a key** (D-17, 2026-11-23). A program blocked
+in `<<|` is woken by `'⤢'` (U+2922, the usual resize icon), with `m = 0`, and asks `>>?` again.
+It takes no new syntax for the same reason the glyphs of D-13 take none: `<<|` already means
+"what the terminal says next". The alternatives were delivering it only to a program that had
+asked `>>?` before, a rule that depends on an earlier act, and keeping the polling.
 
 #### 8.6 `><` — the process boundary
 
@@ -918,8 +958,8 @@ level.
 
 | Mark | Role |
 |---|---|
-| `" … "` | String literal; escapes `\n \t \r \" \\ \{ \}`; no `\uXXXX` |
-| `' … '` | Char literal — one Unicode character |
+| `" … "` | String literal; escapes `\n \t \r \0 \\ \' \" \{ \}`, any other is an error; no `\uXXXX` — a character is typed as it is, or by its code (D-30) |
+| `' … '` | Char literal — one Unicode character; the same escapes as a String |
 | `0x` `0b` `0o` `0d` | base prefixes for character codes: `0x41` → `'A'` |
 | `#1` / `#0` | Bool literals, in any of 69 numeral scripts |
 | `¶` / `\\` | newline in the output stream (§6.1) |
@@ -1081,7 +1121,7 @@ follows is everything in the language that *is* a word, so the rule's scope is u
 | Residue | Form | Assessment |
 |---|---|---|
 | **Error kinds** | `##Div` `##Index` `##Key` `##Range` `##Type` `##Parse` `##IO` `##Network` `##DB` `##Time` `##_` | Ten English words plus `##_`, the one symbolic member. `##` is grammar; the name after it is an open identifier slot — the parser accepts *any* identifier, including `##Índice`, which simply never matches at run time. |
-| **Standard library** | `std/math` `std/random` `std/json` `std/io` `std/net` `std/term` `std/db`, and every function in them | Module paths and function names. Identifiers, addressed the same way user modules are. |
+| **Standard library** | `std/math` `std/random` `std/json` `std/io` `std/net` `std/term` `std/time` `std/text` `std/db`, and every function in them | Module paths and function names. Identifiers, addressed the same way user modules are. |
 | **Base prefixes** | `0x` `0b` `0o` `0d` | Abbreviations of hex / binary / octal / decimal. The most avoidable item on this list, and the most entrenched. |
 | **Conventional identifier** | `_err` | Not reserved; a convention the catch clause populates. |
 
@@ -1257,9 +1297,9 @@ is listed here; anything absent is unspent.
 | `#.N` / `#!N` | round / truncate N decimals |
 | `#,` / `#^` | comma / scientific format |
 | `#d₀d₉#` | numeral mode |
-| `##.` / `###` / `##!` / `##'` | casts |
+| `##.` / `###` / `##!` | casts |
 | `##"` | String marker — input typespec position only |
-| `##'` | Char marker — input typespec, and the Int → Char cast |
+| `##'` | Char marker — input typespec |
 | `##]` `##[` `##)` `##(` `##()` `##->` `##?` | type symbols, `#?` results only |
 | `##_` | type symbol, Unit **literal**, and the any-kind mark in `:! ##_` |
 | `##<Ident>` | error kind |
@@ -1353,6 +1393,7 @@ recombination, and a genuinely new mark has happened once in five versions.
 | **v0.0.8** | No new mark. `\|\|` extended to match arms as an or-pattern, recognised only at the top level of an arm. `##!` extended to `Char` → code point (`##!'A'` → `65`), the only direct Char→Int route. `std/term` added as a module, deliberately not as symbols. `.zyp` packaging added with no language surface at all. |
 | **v0.0.9** | No new mark. `->` accepts an empty parameter list: `() -> body` is a thunk (§9.6) — a change to what may fill the slot before the arrow, not to the arrow. Two enforcement changes with no surface at all: `@!`/`@>` and labelled jumps became semantic errors (§16.1), and the browser engine started checking argument counts. |
 | **v0.0.10** | No new mark. `##'` gains the reading `###` and `##.` already had in an expression: it casts an Int code point to its `Char` (`##'65` → `'A'`), the way back from `##!` on a `Char`. The mark already meant Char; what is new is that it is now a type crossing too, as the cast family it was named after. |
+| **v0.0.12** | One reading taken away from two, and one given to the bars. `##'` loses its expression reading and `##!` its `Char` operand (D-24). Three doors, one per result (D-25): `0x\|…\|`, `0d\|…\|`, `0o\|…\|`, `0b\|…\|` give the text in that base, no narrower than a byte (D-23) — `0d\|'A'\|` → `"0d65"`; the bars with no prefix give the character — `\|65\|`, `\|"0x41"\|` → `'A'`; and `#\|…\|` gives the number, a character's code included — `#\|'A'\|` → `65`. The bars already meant "convert what is between them"; the prefix names what to, and no prefix names the character. |
 
 ---
 
@@ -1495,7 +1536,8 @@ never excludes them, so medially they are not.
 
 [^sentinel]: `'\0'`, the null character, from `crates/zymbol-interpreter/src/io.rs`. A
 program distinguishes "no key" from a real keypress by comparing against it:
-`? k <> '\0' { … }`.
+`? k <> '\0' { … }`. A key the language does not name (Insert, a media key) also arrives as
+`'\0'`; since D-13 the named ones no longer do.
 
 [^atsleep]: No engine has ever required a loop around `@~`, in any version. The constraint
 was asserted by inheritance from the `@` prefix rather than derived from what the statement

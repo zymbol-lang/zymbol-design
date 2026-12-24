@@ -192,6 +192,18 @@ identificador ordinarios, porque la definición negativa no los reclama.[^quotes
 consecuencia del diseño y no un defecto en él: la alternativa es una lista blanca positiva, que
 es justamente lo que la clase abierta existe para evitar.
 
+La frontera decide de qué caracteres está hecho un nombre; qué nombre *es* viene después. Un
+nombre se lee en NFC, la composición canónica de Unicode (D-20, decidido el 2026-11-23): `й`
+escrita como U+0439 y como `и` + U+0306 es un solo nombre, porque Unicode declara que son una
+misma letra y por definición se ven igual. Sólo cuenta la equivalencia canónica: `ﬁ` y `fi` se
+ven distintos y son nombres distintos. Las cadenas son datos y conservan lo escrito, y lo mismo
+una ruta de módulo, que nombra un fichero.
+
+Los nombres que sólo se parecen —la `a` latina y la `а` cirílica— son nombres distintos y siguen
+siendo válidos. Sólo un editor avisa de que dos nombres de un fichero se ven iguales, por el
+esqueleto de confusión de Unicode (UTS #39); el terminal no dice nada (D-21, decidido el
+2026-11-24, siguiendo la regla del 2026-09-25 para los caracteres que se parecen a un símbolo).
+
 #### 2.4 Cómo puede crecer el inventario
 
 La clase de operadores es cerrada en el sentido de que ampliarla es un acto deliberado con un
@@ -595,14 +607,14 @@ Duplicar a `##` mueve del nivel meta al nivel de tipo propiamente dicho.
 | `# nombre` | declaración de módulo | archivo → módulo nombrado |
 | `#>` / `<#` | exportar / importar | superficie del módulo |
 | `#1` / `#0` | literales Bool | verdad tipada, no enteros |
-| `#\|x\|` | evaluación numérica de una cadena | valor → número |
+| `#\|x\|` | evaluación numérica de una cadena, o el código de un carácter (v0.0.12) | valor → número |
 | `x#?` | metadatos de tipo → `(símbolo, conteo, presentación)` | valor → meta |
 | `#.N\|x\|` / `#!N\|x\|` | redondear / truncar N decimales | valor → presentación |
 | `#,\|x\|` / `#^\|x\|` | formato de coma / científico | valor → presentación |
 | `#d₀d₉#` | cambio de modo numérico | script de presentación |
-| `##.` / `###` / `##!` / `##'` | convertir a Float / redondear a Int / truncar a Int / a Char | cruce de tipo |
+| `##.` / `###` / `##!` | convertir a Float / redondear a Int / truncar a Int | cruce de tipo |
 | `##"` | marcador String | tipo, solo en typespec de entrada |
-| `##'` | marcador Char | tipo, typespec de entrada, y la conversión de Int a Char en una expresión |
+| `##'` | marcador Char | tipo y typespec de entrada (la conversión de Int a Char que también fue en una expresión, v0.0.10–v0.0.11, es `\|n\|` desde la v0.0.12) |
 
 **El paradigma de símbolos de tipo es icónico.** Los valores que devuelve `#?` son miniaturas
 de la notación propia de cada tipo, razón por la cual no necesitan tabla alguna para
@@ -636,10 +648,20 @@ después de `>>` selecciona *qué aspecto* de la superficie se ve afectado.
 | `>>!` | limpiar la pantalla | OUT + FRZ — forzar la superficie a un estado conocido |
 | `>>?` | consultar el tamaño de la terminal (`(H, W) = >>?`) | OUT + IRR — preguntarle algo a la superficie |
 | `>>~ (…) > elementos` | salida posicionada / con estilo | OUT + MOD — modificar posición y estilo |
+| `>>~ (fila, col)` | el cursor del terminal, mostrado ahí; `(0, 0)` lo oculta | OUT + MOD — modificar la posición, sin carga |
 | `>>\| { }` | bloque TUI: pantalla alterna + modo raw | OUT + GATE — una región controlada |
 
 El `>` interno de `>>~ (5,10) > "texto"` es de nuevo la marca de dirección, introduciendo la
 carga después de la tupla de estilo.
+
+**`>>~ (fila, col)` — el cursor, sin marca nueva** (D-16, 2026-11-23). Sin el `>` no hay carga,
+y lo que `>>~` modifica queda solo: la posición. Así que el cursor del terminal se muestra ahí, y
+ahí sigue mientras el programa dibuja en otro sitio, hasta que otro `>>~ (fila, col)` lo mueve.
+`(0, 0)` lo oculta: filas y columnas cuentan desde 1, y una casilla de color ya lee el `0` como
+«lo del terminal», que dentro de `>>|` es oculto. Sólo se acepta una posición, porque un estilo
+no tiene a qué aplicarse. Las alternativas eran `t::cursor(f, c)` en `std/term`, que habría
+sacado a un miembro de la familia del canal de pantalla, y dejarlo como estaba, con un editor
+pintando su propio caret (`interpreter/ROADMAP_V0012_ES.md`).
 
 #### 8.5 `<<` — IN, el flujo de entrada
 
@@ -678,6 +700,23 @@ presupuesto de dígitos.
 La forma irrealis igual devuelve un `Char`; lo que no puede es prometer uno *significativo*, así
 que responde con el carácter nulo.[^sentinel] El irrealis estrecha la garantía, no el tipo — que
 es lo que mantiene a `?` como sufijo y no como un operador distinto.
+
+**`<<| k, m` — los modificadores, sin marca nueva** (D-14, 2026-11-22). Las teclas que no son
+texto llegan como glifos, como siempre llegaron las flechas: `⇱ ⇲ ⇞ ⇟ ⌦ ⇤` y `①`–`⑫` (D-13).
+Lo que un glifo no puede llevar es el Shift, el Alt o el Ctrl pulsados con él. Un segundo
+destino tras una coma los recibe como un `Int`: Shift 1, Alt 2, Ctrl 4. La coma es el separador
+de listas que el lenguaje ya escribe en todas partes, y `<<|` conserva su único significado,
+«una tecla». La forma dice cuántos valores entran por cuántos nombres tiene, como una
+desestructuración. Shift no se informa sobre texto, porque el carácter ya lo muestra (D-15). Las
+alternativas eran un `t::mods()` con estado en `std/term`, y arreglar sólo Ctrl+flecha dejando
+Shift+→ fuera de alcance. Las dos se descartaron (`interpreter/ROADMAP_V0012_ES.md`).
+
+**`⤢` — un cambio de tamaño de la ventana, leído como tecla** (D-17, 2026-11-23). Un programa
+bloqueado en `<<|` despierta con `'⤢'` (U+2922, el icono habitual de redimensionar), con
+`m = 0`, y vuelve a preguntar `>>?`. No pide sintaxis nueva por la misma razón que los glifos de
+D-13: `<<|` ya significa «lo siguiente que dice el terminal». Las alternativas eran entregarlo
+sólo a un programa que hubiera preguntado `>>?` antes, una regla que depende de un acto
+anterior, y seguir sondeando.
 
 #### 8.6 `><` — la frontera del proceso
 
@@ -905,8 +944,8 @@ pero significa que "entrar en" tiene dos exponentes según si el paso es hacia u
 
 | Marca | Rol |
 |---|---|
-| `" … "` | literal de cadena; escapes `\n \t \r \" \\ \{ \}`; sin `\uXXXX` |
-| `' … '` | literal de carácter — un carácter Unicode |
+| `" … "` | literal de cadena; escapes `\n \t \r \0 \\ \' \" \{ \}`, cualquier otro es un error; sin `\uXXXX` — un carácter se escribe tal cual, o por su código (D-30) |
+| `' … '` | literal de carácter — un carácter Unicode; los mismos escapes que una cadena |
 | `0x` `0b` `0o` `0d` | prefijos de base para códigos de carácter: `0x41` → `'A'` |
 | `#1` / `#0` | literales Bool, en cualquiera de 69 sistemas numéricos |
 | `¶` / `\\` | salto de línea en el flujo de salida (§6.1) |
@@ -1060,7 +1099,7 @@ regla quede inequívoco.
 | Residuo | Forma | Evaluación |
 |---|---|---|
 | **Tipos de error** | `##Div` `##Index` `##Key` `##Range` `##Type` `##Parse` `##IO` `##Network` `##DB` `##Time` `##_` | Diez palabras en inglés más `##_`, el único miembro simbólico. `##` es gramática; el nombre después de eso es una ranura de identificador abierta — el analizador acepta *cualquier* identificador, incluido `##Índice`, que simplemente nunca coincide en tiempo de ejecución. |
-| **Biblioteca estándar** | `std/math` `std/random` `std/json` `std/io` `std/net` `std/term` `std/db`, y cada función en ellos | Rutas de módulo y nombres de función. Identificadores, tratados igual que los de los módulos de usuario. |
+| **Biblioteca estándar** | `std/math` `std/random` `std/json` `std/io` `std/net` `std/term` `std/time` `std/text` `std/db`, y cada función en ellos | Rutas de módulo y nombres de función. Identificadores, tratados igual que los de los módulos de usuario. |
 | **Prefijos de base** | `0x` `0b` `0o` `0d` | Abreviaturas de hexadecimal / binario / octal / decimal. El elemento más evitable de esta lista, y el más arraigado. |
 | **Identificador convencional** | `_err` | No reservado; una convención que la cláusula catch rellena. |
 
@@ -1243,9 +1282,9 @@ gasta actualmente; lo que no aparece está sin gastar.
 | `#.N` / `#!N` | redondear / truncar N decimales |
 | `#,` / `#^` | formato de coma / científico |
 | `#d₀d₉#` | modo numérico |
-| `##.` / `###` / `##!` / `##'` | conversiones |
+| `##.` / `###` / `##!` | conversiones |
 | `##"` | marcador String — solo en posición de typespec de entrada |
-| `##'` | marcador Char — typespec de entrada, y la conversión de Int a Char |
+| `##'` | marcador Char — typespec de entrada |
 | `##]` `##)` `##()` `##->` `##?` `##_` | símbolos de tipo, solo resultados de `#?` |
 | `##<Ident>` | tipo de error |
 
@@ -1325,6 +1364,7 @@ vez en cinco versiones.
 | **v0.0.8** | Ninguna marca nueva. `\|\|` se extendió a las ramas de coincidencia como patrón-o, reconocido solo en el nivel superior de una rama. `##!` se extendió a `Char` → punto de código (`##!'A'` → `65`), la única ruta directa Char→Int. Se añadió `std/term` como módulo, deliberadamente y no como símbolos. Se añadió el empaquetado `.zyp` sin ninguna superficie de lenguaje. |
 | **v0.0.9** | Ninguna marca nueva. `->` acepta una lista de parámetros vacía: `() -> cuerpo` es un thunk (§9.6) — un cambio a qué puede llenar la ranura antes de la flecha, no a la flecha. Dos cambios de aplicación sin ninguna superficie: `@!`/`@>` y los saltos etiquetados pasaron a ser errores semánticos (§16.1), y el motor del navegador empezó a verificar el número de argumentos. |
 | **v0.0.10** | Ninguna marca nueva. `##'` gana en una expresión la lectura que `###` y `##.` ya tenían: convierte un punto de código Int en su `Char` (`##'65` → `'A'`), el camino de vuelta de `##!` sobre un `Char`. La marca ya significaba Char; lo nuevo es que ahora también es un cruce de tipo, como la familia de conversiones de la que toma su nombre. |
+| **v0.0.12** | Se quita una lectura a dos y se da una a las barras. `##'` pierde su lectura en una expresión y `##!` su operando `Char` (D-24). Tres puertas, una por resultado (D-25): `0x\|…\|`, `0d\|…\|`, `0o\|…\|`, `0b\|…\|` dan el texto en esa base, nunca más estrecho que un byte (D-23) — `0d\|'A'\|` → `"0d65"`; las barras sin prefijo dan el carácter — `\|65\|`, `\|"0x41"\|` → `'A'`; y `#\|…\|` da el número, también el código de un carácter — `#\|'A'\|` → `65`. Las barras ya significaban «convierte lo que encierran»; el prefijo dice a qué, y sin prefijo es al carácter. |
 
 ---
 
@@ -1468,7 +1508,8 @@ nunca los excluye, así que en medio del token no lo están.
 
 [^sentinel]: `'\0'`, el carácter nulo, de `crates/zymbol-interpreter/src/io.rs`. Un programa
 distingue "sin tecla" de una pulsación real comparando contra él:
-`? k <> '\0' { … }`.
+`? k <> '\0' { … }`. Una tecla que el lenguaje no nombra (Insert, una tecla multimedia)
+también llega como `'\0'`; desde D-13 las que tienen nombre ya no.
 
 [^atsleep]: Ningún motor ha exigido nunca un bucle alrededor de `@~`, en ninguna versión. La
 restricción se afirmaba por herencia del prefijo `@` en vez de derivarse de lo que hace la
