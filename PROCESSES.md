@@ -1,11 +1,9 @@
 # Processes — starting another program and talking to it
 
-> **Status: decided on 2026-12-08, to be built in v0.0.13.** The author took
-> option A in all seven decisions (P-1 … P-7) and in P-8, added the same day;
-> § 6 records it. Written 2026-12-07 for DIS-ZYE-005 as a proposal; the plan was
-> to decide in v0.0.12 and build in v0.0.13 (D-04: v0.0.12 takes on, outside its
-> theme, only what is cheap or blocking, and this is neither). Nothing here
-> exists yet: § 4 is still not executable.
+> **Status: phase 1 built on 2026-12-25, for v0.0.13; phase 2, the terminal, is
+> not.** Written 2026-12-07 for DIS-ZYE-005 as a proposal. The author took option
+> A in all eight decisions, P-1 … P-8, on 2026-12-08 (§ 6). What the building
+> had to settle is in § 7.
 
 ## 1. What is missing
 
@@ -157,11 +155,12 @@ With A the host reads the error output into a buffer of its own, so a child
 that writes a lot of it never stops on a full pipe whether the program reads it
 or not.
 
-## 4. What phase 1 would look like
+## 4. What phase 1 looks like
 
-What follows is for reading only. It illustrates A in every decision above and
-is not executable: none of it exists. It is ZyEdit's stage 4, asking `zymbol lsp`
-for one thing.
+ZyEdit's stage 4 asks `zymbol lsp` for one thing. A message of the protocol is a
+header with its length, an empty line and the body; this reads until a body is
+there, and gives up when the process closes its output or 50 reads bring
+nothing more:
 
 ```text
 <# std/proc => p
@@ -170,21 +169,25 @@ for one thing.
 r = p::start("lsp", "zymbol", ["lsp"])
 ? r$! { >> "cannot start zymbol lsp: " r ¶ }
 
-p::write("lsp", tx::utf8(request))
+body = "\{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":\{\"capabilities\":\{\}\}\}"
+size = body$#
+p::write("lsp", "Content-Length: {size}\r\n\r\n{body}")
 answer = ""
-@ tries:1..50 {
-    answer = answer p::read("lsp", 100)
-    ? framed(answer) { @! }
+@ _tries:1..50 {
+    part = p::read("lsp", 100)
+    ? part$! { @! }
+    answer = answer part
+    ? answer$? "\r\n\r\n\{" { @! }
 }
-text = tx::from_utf8(answer)
+>> tx::from_utf8(answer) ¶
 p::stop("lsp")
 ```
 
-The function list of phase 1, as A would have it:
+The functions of phase 1:
 
 | Function | Returns | Soft error |
 |---|---|---|
-| `start(name, cmd, args)` | `Unit` | `##IO`: cannot start, or `name` already running |
+| `start(name, cmd, args)` | `Unit` | `##IO`: cannot start, or `name` is taken |
 | `write(name, bytes)` | `Unit` | `##IO`: not running, or its input is closed |
 | `read(name, ms)` | bytes, `""` if nothing came within `ms` | `##IO`: not running and nothing left to read |
 | `read_err(name, ms)` | the same, from its error output (P-8) | the same |
@@ -230,3 +233,27 @@ On 2026-12-08 the author took A in all eight decisions:
 Phase 1 is built in v0.0.13, in the order `HOW_TO_CHANGE_ZYMBOL.md` sets:
 the tree-walker first, then the VM; the two browser engines refuse the module
 with that reason in `corpus.toml`.
+
+## 7. What building phase 1 settled
+
+On 2026-12-25, each with the option this document's own reasons point to:
+
+- **A process that ended keeps its name until `stop`.** What it left unread and
+  its status are still to be asked for; a name freed by itself would lose them.
+  `start` on it says so: `… has ended and its name is still taken: proc::stop
+  frees it`.
+- **A read at the end is a `##IO`, not `""`.** `""` means "nothing yet", so a loop
+  that reads until the end needs another answer to stop at.
+- **The status of a process ended by a signal** is 128 and the signal's number, as
+  a shell gives it: `wait` has one kind of answer.
+- **`write` and `close_input` after the end** are `##IO`; closing twice is too.
+- **Arguments are not read by a shell.** Who wants one starts it: `p::start("s",
+  "sh", ["-c", …])`.
+- **A mistake is an error, not a value**: a Char past `0xFF` and a negative wait are
+  `##Range`, a wrong type is `##Type`.
+- **Ending the program ends the processes** with what they started: at its last
+  line, at an error, at `--timeout`, at SIGINT, SIGTERM and SIGHUP. A `kill -9` of
+  the program cannot be answered, and leaves them.
+- **At most 1024 at once**, a `##IO` past it.
+- **Not checked on Windows**: the code ends the tree with `taskkill`, and no test
+  has run there.
