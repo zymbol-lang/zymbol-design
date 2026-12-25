@@ -1085,10 +1085,14 @@ document prefers to say so rather than widen the contract until it holds vacuous
 |---|---|
 | `^` | exponentiation · sort order (`$^`) · scientific notation (`#^`) |
 | `*` | multiplication · string repeat (`$*`) · rest pattern (`[a, *rest]`) |
-| `/` | division · split (`$/`) · comment (`//`, `/* */`) · script path (`</ … />`) |
+| `/` | division · integer division (`/!`) · split (`$/`) · comment (`//`, `/* */`) · script path (`</ … />`) |
 
 Each is resolved by the domain head that precedes it, except `//`, which is resolved by
 maximal munch against `/`.
+
+**`/!`** (v0.0.13) is derived: `!` is the mark of cutting, as in `##!x` and `#!N|x|`, and `/!`
+is the division whose decimals are cut. `!` as negation never competes for it: what follows `/`
+is a number, and `!` gives a Bool.
 
 ---
 

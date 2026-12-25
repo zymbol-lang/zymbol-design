@@ -235,7 +235,7 @@ array resizes and its elements change) and not a record with names (that is the
 dictionary).
 
 ```zymbol
-dividir(a, b) { <~ (a / b, a % b) }
+dividir(a, b) { <~ (a /! b, a % b) }
 (cociente, resto) = dividir(17, 5)
 ```
 

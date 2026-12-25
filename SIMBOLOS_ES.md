@@ -1062,10 +1062,14 @@ documento prefiere decirlo así en vez de ensanchar el contrato hasta que se cum
 |---|---|
 | `^` | exponenciación · orden de clasificación (`$^`) · notación científica (`#^`) |
 | `*` | multiplicación · repetición de cadenas (`$*`) · patrón de resto (`[a, *resto]`) |
-| `/` | división · dividir (`$/`) · comentario (`//`, `/* */`) · ruta de script (`</ … />`) |
+| `/` | división · división entera (`/!`) · dividir (`$/`) · comentario (`//`, `/* */`) · ruta de script (`</ … />`) |
 
 Cada una se resuelve por el núcleo de dominio que la precede, salvo `//`, que se resuelve por
 coincidencia máxima frente a `/`.
+
+**`/!`** (v0.0.13) es derivado: `!` es la marca de cortar, como en `##!x` y `#!N|x|`, y `/!` es la
+división cuyos decimales se cortan. El `!` de la negación nunca le disputa el sitio: lo que sigue a
+`/` es un número, y `!` da un Bool.
 
 ---
 

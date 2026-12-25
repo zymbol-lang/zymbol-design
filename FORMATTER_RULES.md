@@ -115,10 +115,10 @@ statement that opened it.
 ## 4. Spacing rules
 
 ### 4.1 Around assignment operators
-One space before and after `=`, `:=`, `+=`, `-=`, `*=`, `/=`, `%=`, `^=`.
+One space before and after `=`, `:=`, `+=`, `-=`, `*=`, `/=`, `/!=`, `%=`, `^=`.
 
 ### 4.2 Around arithmetic and comparison operators
-One space before and after `+`, `-`, `*`, `/`, `%`, `==`, `<>`, `<`, `>`,
+One space before and after `+`, `-`, `*`, `/`, `/!`, `%`, `==`, `<>`, `<`, `>`,
 `<=`, `>=`, `&&`, `||`.
 
 > Note: Zymbol's not-equal operator is `<>`. The lexer intentionally rejects
