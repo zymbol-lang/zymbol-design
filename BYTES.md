@@ -124,10 +124,11 @@ cabecera = "ZY" bits::to_be(1, 2) bits::to_le(65536, 4)
 >> bits::signed(#|0xFF|, 8) " " bits::signed(#|0x7F|, 8) ¶  // → -1 127
 ```
 
-The integer is ±(2^53 − 1), and an overflow is an error, not a wrap. So an
-unsigned word of up to six bytes fits exactly, and a 64-bit word does not: six
-is the widest word `std/bits` writes or reads, and a wider one is a `##Range`
-error. Until D-28 a program wrote `put16` and `get16` itself, with `/` and `%`.
+The integer is ±(2^63 − 1), and an overflow is an error, not a wrap. So an
+unsigned word of up to seven bytes always fits, and one of eight fits while its
+first bit is clear: eight is the widest word `std/bits` writes or reads, and
+reading one that names a number past the range is a `##Range` error (D-17 of
+v0.0.13; the integer was ±(2^53 − 1) before, and the widest word six bytes). Until D-28 a program wrote `put16` and `get16` itself, with `/` and `%`.
 
 A word is not a character either: `bits::to_le(4660, 2)` is two bytes, `0x34`
 and `0x12`, and has nothing to do with the character whose code is 4660.
@@ -136,7 +137,7 @@ and `0x12`, and has nothing to do with the character whose code is 4660.
 
 There is no bit operator: a single `&` is not a character of the language (only
 `&&` is), and `|` closes the bars. Bits are functions of `std/bits` on a
-non-negative integer up to 2^53 − 1, a Char taken as its code (D-28):
+non-negative integer up to 2^63 − 1, a Char taken as its code (D-28):
 
 ```zymbol
 <# std/bits => bits
