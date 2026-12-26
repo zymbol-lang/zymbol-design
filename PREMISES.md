@@ -766,10 +766,12 @@ Auditing what a program may do is therefore a search over a closed list and not 
 flow-sensitive analysis — and with AGT-3, the audit is complete, because no gate
 can be reached through a name computed at runtime.
 
-**Measured** (2026-09-11) — holds as an audit. **It is not enforced**: nothing
-restricts a program from using any of them (`AGENTIC.md` G1, open). The premise
-as written claims auditability, which is what holds; enforceability is a
-separate decision nobody has taken.
+**Measured** (2026-12-26) — holds as an audit, and since v0.0.11 whoever runs the
+program can enforce it (`AGENTIC.md` G1, closed): `zymbol check --effects` lists
+what it can reach, and `zymbol run --deny net,shell` refuses it before anything
+runs. The twelve gates above were each refused, in both Rust engines. Nothing is
+denied unless it is asked for, and the browser engines have no such option. The
+premise as written claims auditability; what to forbid is the runner's decision.
 
 **Held by** — review, and it cannot be otherwise. The claim is that the list
 is CLOSED, and closure is not a property any program exhibits: a cell can show
