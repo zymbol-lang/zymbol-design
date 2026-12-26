@@ -255,5 +255,7 @@ On 2026-12-25, each with the option this document's own reasons point to:
   line, at an error, at `--timeout`, at SIGINT, SIGTERM and SIGHUP. A `kill -9` of
   the program cannot be answered, and leaves them.
 - **At most 1024 at once**, a `##IO` past it.
-- **Not checked on Windows**: the code ends the tree with `taskkill`, and no test
-  has run there.
+- **On Windows each process is in a job object** (2026-12-26, the first time it
+  ran there): the system ends the job with the program, however it ends, "End
+  task" included. There are no signals, so a status is always the one the process
+  gave: the `sh` of Git, ended by a TERM, gives 3840.
