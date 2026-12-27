@@ -1,9 +1,11 @@
 # Zymbol Formatter Rules (`zymbol fmt`)
 
 > **Design principle** — `zymbol fmt` is a *layout tool*, not a code
-> transformer. It adjusts whitespace, indentation, and brace placement. It
-> never alters the meaning of a program — and since the safety-gate rework
-> this is **enforced mechanically**, not just promised.
+> transformer. **It puts and takes away blanks and line breaks, and nothing
+> else**: what the programmer wrote, comments included, stays as written and in
+> the order it was written (author, 2026-12-26). A `;` between two statements
+> becomes the line break it stands for. This is **enforced mechanically**, not
+> just promised.
 
 ---
 
@@ -31,7 +33,7 @@ input (see §2.4).
 The formatted output must lex to **exactly the same significant token
 sequence** as the source. "Significant" excludes only:
 
-- comments (`//`, `/* */`) — preserved separately, see §9
+- comments (`//`, `/* */`) — kept too, each between the same two tokens: §9
 - `;` statement separators — `a; b` is reprinted as two lines
 - physical line breaks — layout is the formatter's job
 
@@ -48,11 +50,12 @@ Everything else is untouchable. In particular:
   `##"`, `##'`, `#|var|`), interpolated strings `"a {b} c"`, `¶` vs `\\`,
   1-tuples `(1,)`, single vs double bracket extraction (`arr[i>a..b]` vs
   `arr[[path]]`), and export-block comma separators.
+- **A command between `</` and `/>` reprints as written**, blanks included.
 - **Names reprint as written.** A name is known by its NFC (D-20), so `й`
   typed as `и` + U+0306 reaches the AST composed. The formatter puts each name
-  token back the way the source spells it (`gate.rs::restore_spellings`, run
-  after the safety gate has shown the two token streams equal): the two
-  spellings are one name, and the formatter does not rewrite what was written.
+  token — and any other whose value has several spellings, as the count of
+  `#.२|x|` — back the way the source spells it (`gate.rs::restore_spellings`,
+  before the safety gate compares the two): the two spellings are one name, and the formatter does not rewrite what was written.
 - **Literals reprint as written.** A literal reaches the AST as a *value*, and
   many source forms share one value: `४२`, `0x2A`, `0b101010` and `42` are all
   `Int(42)`; `٣٫٥` and `3.5` are one `Float`; `#१` and `#1` are one `Bool`.
@@ -72,8 +75,8 @@ Everything else is untouchable. In particular:
 
 ### 2.2 Never delete content
 
-Every `//` and `/* */` comment in the source appears in the output (G4 in the
-safety gate enforces the count). Blank lines between statements are preserved:
+Every `//` and `/* */` comment in the source appears in the output, with its
+text and in its place (G4 in the safety gate). Blank lines between statements are preserved:
 a gap of one or more blank lines in the source becomes exactly one blank line.
 
 ### 2.3 Idempotency
@@ -90,7 +93,9 @@ After producing output, the formatter verifies — inside
 - **G1**: the significant token stream is unchanged (§2.1),
 - **G2**: the output still parses,
 - **G3**: the statement tree has the same pre-order shape,
-- **G4**: the comment count is unchanged.
+- **G4**: tokens and comments, read as **one sequence**, are the same: no
+  comment is missing, changed, or on the other side of a token. The margin of
+  the lines of a block comment does not count (§9.3).
 
 On any mismatch `zymbol fmt` returns an error naming the first divergent
 token and **leaves the file untouched**. A formatter bug can therefore refuse
@@ -127,9 +132,13 @@ One space before and after `+`, `-`, `*`, `/`, `/!`, `%`, `==`, `<>`, `<`, `>`,
 ### 4.3 Range operator — **no spaces** around `..` (`1..10`, `arr$[2..5]`)
 
 ### 4.4 Symbol operators attach to their left operand
-`$#`, `$+`, `$-`, `$--`, `$?`, `$??`, `$>`, `$|`, `$<`, `$^`, `$~~`, `$[`,
-`$++`, `$~`: no space before (`arr$#`). Exception: `$+` keeps a space after
-it (`result $+ element`).
+
+| Operators | Space before | Space after | |
+|---|---|---|---|
+| `$#`, `$!`, `$!!`, `$^+`, `$^-`, `$[`, `$+[`, `$-[` | no | — | `arr$#`, `arr$+[1] 5` |
+| `$-`, `$--`, `$?`, `$??`, `$>`, `$|`, `$<`, `$^`, `$~`, `$/` | no | one | `arr$? 5`, `arr[1]$~ 5` |
+| `$~~` | no | no | `text$~~["a":"b"]` |
+| `$+`, `$++`, `$*` | one | one | `arr $+ 5`, `arr $++ 3` |
 
 ### 4.5 `::` — no spaces (`module::function()`)
 
@@ -156,12 +165,12 @@ tests including one for trailing whitespace in brace-next-line mode.
 
 ### 4.8 Pipe `|>` — one space each side
 
-### 4.9 Concatenation `$++` — one space before
+### 4.9 Several paths — one space each side of `;` (`m[1 ; 2]`), and one after `,` (`m[[1, 2]]`)
 
 ### 4.10 Output statement `>>`
-One space after `>>`, one space between items. The `¶` (or `\\`) token joins
-the preceding token on the same line — unless that line ends in a trailing
-`//` comment, in which case the `¶` keeps its own line. Chained outputs
+One space after `>>`, one space between items. A `¶` (or `\\`) in the line
+after its output joins it — unless a comment stands between the two, which
+would have to move. `>> x ¶ // c` stays as it is. Chained outputs
 written on one source line (`>> a >> b ¶`) stay on one line.
 
 ---
@@ -173,14 +182,35 @@ written on one source line (`>> a >> b ¶`) stay on one line.
 
 ### 5.3 Blank lines
 One blank line is inserted before and after every top-level function
-declaration. Source blank-line gaps elsewhere are preserved as exactly one
+declaration. The comments right above a function, with no blank line between,
+go with it: the blank line is put above them.
+
+```zymbol
+x = 1
+
+// Adds one
+f(a) { <~ a + 1 }
+
+>> f(x) ¶
+```
+
+Source blank-line gaps elsewhere are preserved as exactly one
 blank line (runs collapse).
 
 ### 5.4 Single-statement blocks (inline option)
 With `inline_single_statement = true` (default), a block holding exactly one
 *simple* statement (assignment, output, break, continue, return, expression)
 may collapse to one line: `? found { @! }`. A block that contains a comment
-never collapses — the comment needs a line of its own.
+never collapses, and one with a comment behind its `}` may.
+
+### 5.5 Long lines
+What would go past 100 columns is parted: a call with one argument in each
+line, a tuple or a dictionary with one element in each, and an operation of
+several terms behind its operator. An array is parted by its own length, 60.
+The length is an estimate — a name or a literal counts its bytes, and anything
+else 20 — so a line can still go past. What was written
+in several lines and fits in one is joined. Nothing inside a `>>` is parted by
+its length: the statement ends with its line.
 
 ---
 
@@ -199,27 +229,47 @@ Canonical form `@:label`, `@:label!`, `@:label>`.
 
 ## 9. Comments
 
-Comments are re-emitted by **source position** (span interleaving): the
-formatter walks the AST in source order and inserts each comment before the
-first statement that follows it, or at the end of the line it trails. The old
-line-matching merge pass is gone — comment placement can no longer duplicate
-or reorder code.
+**A comment never moves in relation to the code.** What stood between two
+tokens stands between the same two afterwards; only the blanks and line breaks
+around it are layout. The formatter writes the code alone and then puts each
+comment back in its gap (`comments.rs::weave`), and the gate checks the whole
+sequence (G4).
 
-### 9.1 Trailing line comments
-Stay on their line, separated by one space; alignment padding collapses to
-one space.
+> Until v0.0.13 each comment went to the nearest boundary of a statement in its
+> line, and it could change sides: `a = 1; b = 2 // c` gave the comment to `a`,
+> `>> x ¶ // c` put it before the `¶`, `@ i:1..2 { // c` took it to the next
+> line, and the comments of an export block came out under it. Findings FZ-1 to
+> FZ-3 of ZEBOL; GLB-176 and GLB-177.
 
-### 9.2 Standalone line comments
-Keep their own line and are re-indented to the surrounding block level.
+### 9.1 Behind the code
+It stays in its line, behind the same token, separated by one space; alignment
+padding collapses to that space.
+
+```zymbol
+? x == 1 { // stays behind the {
+    >> "yes" ¶ // and this one behind the ¶
+} // and this one behind the }
+```
+
+### 9.2 In a line of its own
+It keeps it, and takes the indentation of what follows; above a `}`, `]` or
+`)`, that of what is inside.
 
 ### 9.3 Block comments
-Preserved in full. Continuation lines lose the opening line's original
-indentation and inherit the current block indentation, so the whole comment
-moves together.
+In front of the code of a line, or in the middle of it, one stays there:
+`/* c */ a = 1`. The lines of a long one move together with its first.
 
-### 9.4 Known limitation
-A comment in the middle of a multi-line *expression* migrates to the nearest
-statement boundary. It is never lost (G4), but it can move.
+### 9.4 Inside an expression
+A table, a dictionary, a tuple or a call with a comment that ends or starts a
+line is written with one element in each line, and the comment stays with its
+own:
+
+```zymbol
+point = #(
+    x: 1, // across
+    y: 2 // down
+)
+```
 
 ---
 
@@ -233,13 +283,15 @@ whitespace:
 | `;`-separated statements split to lines | `a = 1; b = 2` → two lines |
 | Blank-line runs collapse to one | `\n\n\n` → `\n\n` |
 | Comment alignment padding collapses | `x = 5    // c` → `x = 5 // c` |
-| Blank line added around top-level functions | §5.3 |
+| Blank line added around top-level functions, and the comments above them | §5.3 |
 | `¶` join to the previous output line | §4.10 |
+| Long lines are parted, and what fits in one is joined | §5.5 |
+| A short block goes in one line | §5.4 |
 
 If `fmt` changes anything not in this table, it is a bug — and the safety
 gate will normally have refused to emit it.
 
-**"Normally" is the load-bearing word.** The gate compares *tokens*, so a
+**"Normally" is the load-bearing word.** The gate compares the *values* of tokens, so a
 rewrite that preserves the token stream passes it: printing `42` for `४२` is
 one, and it stood for four releases. When output differs from input in a way
 this table does not list, the gate's silence is not evidence.
@@ -251,8 +303,8 @@ copy is **`ZyFmtCheck/normalizations.toml`**, and `ZyFmtCheck/bin/zyfmtcheck`
 reads that and nothing else:
 
 1. **format** every `.zy` of a body in a *temporary copy* — never in place;
-2. **verify** that the code skeleton and the multiset of comments are unchanged,
-   and that every remaining difference is one the file declares;
+2. **verify** that the file is the same, letter by letter, without its blanks
+   and the `;` between statements — comments included, each in its place;
 3. **run** the application's own suite from the copy and require the same output.
 
 It runs over the **LDV applications** rather than only the corpus, because a
@@ -262,8 +314,8 @@ importing each other. `--body corpus` asks the wider, shallower question.
 
 The point is not the check, it is where the list lives. Adding a normalization
 means adding an entry with a reason, in a file a reviewer reads — so a
-formatter cannot grow a new power quietly. §13's non-goals are a promise; this
-is the mechanism.
+formatter cannot grow a new power quietly. §1 is a promise; this is the
+mechanism.
 
 It is a **separate project**, not a test in this repository, and that is
 deliberate: a contract that lives inside the thing it constrains is not a
@@ -289,7 +341,7 @@ contract. `zyq suite` gates on it.
 > narrower than the lexer's identifier rule, so `मुद्रा` — a bare key, and a
 > valid identifier everywhere else — was judged to need quoting. Both directions
 > changed a token. The remaining half needed the AST: a key arrives as a bare
-> `String` either way, so `NamedTupleExpr` now records `quoted`, per §12.
+> `String` either way, so `NamedTupleExpr` now records `quoted` (§2.1).
 >
 > **An output statement was wrapped.** `>>` and `>>~` end at the line, so
 > breaking a long call across lines inside one does not reformat the statement —
