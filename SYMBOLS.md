@@ -514,18 +514,17 @@ literal and through `#|…|`. Only `#,` ever emits a thousands separator, becaus
 operator whose result is text rather than a number — and text is the one thing `#|…|` hands
 back unparsed.
 
-#### 6.3 `@label` ~ `@:label` — the fused form
+#### 6.3 `@:label` — the colon makes the label
 
-A loop label may be written fused (`@label`) or with the binder made visible (`@:label`).
-They lex to distinct tokens (`AtLabel`, `AtColonLabel`) and mean the same thing.
+A loop label is written with the binder visible: `@:label`. Without the colon there is no
+label: `@n { … }` is `@ n { … }`, a loop whose first expression is `n`, and the space in it
+means nothing.
 
-The colon form is canonical, and the reason is morphological rather than aesthetic: it puts
-the BINDER slot on the page, so the construction stays segmentable under §3.2. The fused
-form hides a morpheme boundary, which is the one thing an agglutinative notation cannot
-afford to do often.
-
-Note the whitespace hazard documented in `GUIDE.md` §1b — `@ label` with a space is not a
-label at all, but a loop whose first expression is `label`.
+Until v0.0.4 a label could be written fused, `@label`, and there `@label` and `@ label` were
+two programs told apart by one space. `@:label` replaced it, and the reason is morphological
+rather than aesthetic: the colon puts the BINDER slot on the page, so the construction stays
+segmentable under §3.2. The fused form hid a morpheme boundary, which is the one thing an
+agglutinative notation cannot afford.
 
 ---
 
@@ -1287,7 +1286,6 @@ is listed here; anything absent is unspent.
 | `@!` / `@>` | break / continue |
 | `@:label` | labelled loop |
 | `@:label!` / `@:label>` | labelled break / continue |
-| `@label` | fused label (§6.3) |
 | `@~` | sleep |
 
 #### `#` — meta / type

@@ -511,19 +511,17 @@ número, como literal y a través de `#|…|`. Solo `#,` emite un separador de m
 único operador cuyo resultado es texto y no un número —y el texto es lo único que `#|…|`
 devuelve sin analizar—.
 
-#### 6.3 `@etiqueta` ~ `@:etiqueta` — la forma fusionada
+#### 6.3 `@:etiqueta` — los dos puntos hacen la etiqueta
 
-Una etiqueta de bucle puede escribirse fusionada (`@etiqueta`) o con el vinculador visible
-(`@:etiqueta`). Se lexan como tokens distintos (`AtLabel`, `AtColonLabel`) y significan lo
-mismo.
+Una etiqueta de bucle se escribe con el vinculador visible: `@:etiqueta`. Sin los dos puntos no
+hay etiqueta: `@n { … }` es `@ n { … }`, un bucle cuya primera expresión es `n`, y el espacio no
+significa nada.
 
-La forma con dos puntos es canónica, y la razón es morfológica y no estética: pone la ranura
-VINCULADOR sobre la página, de modo que la construcción sigue siendo segmentable bajo el §3.2.
-La forma fusionada esconde una frontera de morfema, que es justamente lo que una notación
-aglutinante no puede permitirse a menudo.
-
-Nótese el riesgo de espaciado documentado en `GUIDE.md` §1b — `@ etiqueta` con un espacio no es
-una etiqueta en absoluto, sino un bucle cuya primera expresión es `etiqueta`.
+Hasta la v0.0.4 la etiqueta podía escribirse fusionada, `@etiqueta`, y entonces `@etiqueta` y
+`@ etiqueta` eran dos programas distinguidos por un espacio. La sustituyó `@:etiqueta`, y la
+razón es morfológica y no estética: los dos puntos ponen la ranura VINCULADOR sobre la página,
+de modo que la construcción sigue siendo segmentable bajo el §3.2. La forma fusionada escondía
+una frontera de morfema, que es justamente lo que una notación aglutinante no puede permitirse.
 
 ---
 
@@ -1272,7 +1270,6 @@ gasta actualmente; lo que no aparece está sin gastar.
 | `@!` / `@>` | romper / continuar |
 | `@:etiqueta` | bucle etiquetado |
 | `@:etiqueta!` / `@:etiqueta>` | romper / continuar etiquetado |
-| `@etiqueta` | etiqueta fusionada (§6.3) |
 | `@~` | dormir |
 
 #### `#` — meta / tipo
