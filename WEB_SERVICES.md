@@ -99,13 +99,22 @@ What is not a request the program can answer never reaches it (D-12):
 | 413 | a body of more than 16 MiB |
 | 431 | headers of more than 16 KiB |
 | 501 | a transfer coding other than `chunked` |
-| 503 | there is no memory for the body, or 256 connections are open; the server is closing |
+| 503 | there is no memory for the body, or 100,000 connections are open; the server is closing |
 | 505 | another version of HTTP |
 
 It speaks HTTP/1.1 and 1.0, keeps the connection open between requests, and does
 not follow a request it refused with another from the same connection. It is
-written over the sockets of Rust's standard library, with no dependency: what
-it has to understand is small, and what it refuses has to be ours to decide.
+written here: what it has to understand is small, and what it refuses has to be
+ours to decide. `mio`, which `crossterm` already brings, only says which of the
+sockets has something (2026-12-28; until then, each connection had a thread).
+
+**100,000 connections** (2026-12-28; it was 256, with no reason written down), or
+as many as the process may have descriptors for, less 256 for the rest of the
+program: the server raises the process's own limit up to what the administrator
+allows. A connection that asks for nothing costs less than a KiB and no thread. What
+the clients send is asked of the memory guard: a body of more than 64 KiB always,
+and anything once 16 MiB are on their way. The number does not bound how long a
+client waits: the program answers one request at a time.
 
 ### D-23 — What is an error
 
