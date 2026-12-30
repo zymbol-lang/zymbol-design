@@ -78,6 +78,13 @@ engines.** Reading a file variable from inside a named function is a static
 error, and a lambda written inside that function cannot reach the file either,
 because it inherits the boundary (MEM-6).
 
+**Two edges, decided 2026-12-29.** Calling a lambda is reading the variable that
+holds it, so a named function does not call one the file holds: `xs$> dbl` was
+refused and `dbl(a)` ran. And the rule does not depend on how a name is spelled: a
+function's `_x`, written or taken as a parameter, is its own when the file has an
+`_x` too. Across 4057 files both changed two, both of them tests of the old
+behaviour.
+
 **Impact, measured before deciding.** Across 1251 files — 666 corpus, the
 playground examples and all nine applications — reaching out of a NAMED FUNCTION
 happened in **four files, all four corpus files that test this very rule**, and
@@ -100,7 +107,11 @@ instead of two"*.
 `isolation/lambda-inside-a-function-cannot-reach-the-file`,
 `isolation/block-var-*`, `isolation/caller-local-*`,
 `isolation/write-inside-a-function-does-not-escape`,
-`isolation/parameter-is-the-door`. All green since 2026-09-13.
+`isolation/parameter-is-the-door`, all green since 2026-09-13;
+`isolation/file-lambda-is-not-called-from-a-function`,
+`isolation/file-lambda-crosses-as-a-parameter`,
+`isolation/private-name-of-a-function-is-its-own` and
+`isolation/private-parameter-is-the-function-s`, since 2026-12-29.
 
 ---
 
